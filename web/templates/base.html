@@ -23,25 +23,33 @@
 		.safe-bottom { padding-bottom: env(safe-area-inset-bottom, 0px); }
 		.tabular-nums { font-variant-numeric: tabular-nums; }
 		@media (max-width: 1023px) { body { overflow-x: hidden; } }
+		/* 移动端：消除点按高亮闪烁与整页橡皮筋回弹，避免点击底部导航时页面弹跳 */
+		@media (max-width: 767px) {
+			html { overscroll-behavior-y: none; }
+			body { overscroll-behavior-y: none; }
+			* { -webkit-tap-highlight-color: transparent; }
+			nav[aria-label="底部导航"] a { -webkit-touch-callout: none; user-select: none; }
+			nav[aria-label="底部导航"] a:active { background-color: rgba(241, 245, 249, 0.9); }
+		}
 	</style>
 </head>
 <body class="min-h-full bg-[#f6f7f9] text-slate-900 overflow-x-hidden">
 
-	<!-- ═══════ 桌面侧栏（lg 及以上显示；矮屏自动滚动，底部退出区常驻可见） ═══════ -->
-	<aside class="hidden lg:flex w-60 bg-white border-r border-slate-200 flex-col fixed inset-y-0 left-0 z-30">
-		<div class="px-5 py-5 border-b border-slate-200 shrink-0">
+	<!-- ═══════ 桌面客户端侧栏（md 及以上即常驻，不因窗口变窄退回手机底栏） ═══════ -->
+	<aside class="hidden md:flex w-56 bg-white border-r border-slate-200 flex-col fixed inset-y-0 left-0 z-30">
+		<div class="px-4 py-5 xl:px-5 border-b border-slate-200 shrink-0">
 			<div class="flex items-center gap-2.5">
 				<span class="w-8 h-8 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0 shadow-sm">
 					<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
 				</span>
 				<div class="min-w-0">
-					<h1 class="text-base font-semibold tracking-tight text-slate-900 truncate">{{ panel_title }}</h1>
-					<p class="text-xs text-slate-500 truncate">多平台自动签到</p>
+					<h1 class="text-sm md:text-base font-semibold tracking-tight text-slate-900 truncate">{{ panel_title }}</h1>
+					<p class="text-[11px] md:text-xs text-slate-500 truncate">多平台自动签到</p>
 				</div>
 			</div>
 		</div>
 
-		<nav class="flex-1 overflow-y-auto p-3 space-y-1" aria-label="主导航">
+		<nav class="flex-1 overflow-y-auto p-2.5 xl:p-3 space-y-1" aria-label="主导航">
 			<a href="/" class="flex items-center gap-2.5 px-3 py-2.5 rounded-lg text-sm transition-colors
 				{% if active_page == 'dashboard' %}bg-blue-50 text-blue-700 font-semibold{% else %}text-slate-600 font-medium hover:bg-slate-100 hover:text-slate-900{% endif %}">
 				<svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zm10 0a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zm10 0a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/></svg>
@@ -72,8 +80,8 @@
 		</div>
 	</aside>
 
-	<!-- ═══════ 移动端顶栏（lg 以下显示） ═══════ -->
-	<header class="lg:hidden fixed top-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200 px-4 h-14 flex items-center justify-between">
+	<!-- ═══════ 移动端顶栏（仅 md 以下显示） ═══════ -->
+	<header class="md:hidden fixed top-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-b border-slate-200 px-4 h-14 flex items-center justify-between">
 		<div class="flex items-center gap-2.5 min-w-0">
 			<span class="w-7 h-7 rounded-lg bg-blue-600 text-white flex items-center justify-center shrink-0">
 				<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2.5" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
@@ -89,15 +97,15 @@
 		</a>
 	</header>
 
-	<!-- ═══════ 主内容区 ═══════ -->
-	<main class="lg:ml-60 px-4 pt-[4.5rem] lg:pt-8 lg:px-8 lg:pb-10 min-w-0" style="padding-bottom: calc(6rem + env(safe-area-inset-bottom, 0px));">
+	<!-- ═══════ 主内容区：md 起让出侧栏宽度；底部留白仅移动端需要 ═══════ -->
+	<main class="md:ml-56 px-4 md:px-6 xl:px-8 pt-[4.5rem] md:pt-6 xl:pt-8 min-w-0 pb-[calc(6rem+env(safe-area-inset-bottom,0px))] md:pb-8 xl:pb-10">
 		<div class="max-w-7xl mx-auto">
 			{% block content %}{% endblock %}
 		</div>
 	</main>
 
-	<!-- ═══════ 移动端底部导航（lg 以下显示，四项均匀分布） ═══════ -->
-	<nav class="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 grid grid-cols-4 safe-bottom" aria-label="底部导航">
+	<!-- ═══════ 移动端底部导航（仅 md 以下显示，四项均匀分布） ═══════ -->
+	<nav class="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white/95 backdrop-blur border-t border-slate-200 grid grid-cols-4 safe-bottom" aria-label="底部导航">
 		<a href="/" class="flex flex-col items-center justify-center py-2 gap-0.5 text-[11px] relative transition-colors
 			{% if active_page == 'dashboard' %}text-blue-600 font-semibold{% else %}text-slate-500 font-medium active:bg-slate-100{% endif %}">
 			{% if active_page == 'dashboard' %}<span class="absolute top-0 inset-x-4 h-0.5 rounded-full bg-blue-600"></span>{% endif %}
@@ -124,7 +132,7 @@
 		</a>
 	</nav>
 
-	<div id="toast-container" class="fixed top-16 right-4 lg:top-5 z-50 space-y-2 max-w-[calc(100vw-2rem)]"></div>
+	<div id="toast-container" class="fixed top-16 right-4 md:top-5 z-50 space-y-2 max-w-[calc(100vw-2rem)]"></div>
 	<script src="/static/app.js"></script>
 	{% block scripts %}{% endblock %}
 </body>

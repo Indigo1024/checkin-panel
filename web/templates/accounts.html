@@ -4,7 +4,7 @@
 <div class="space-y-6">
 	<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
 		<div>
-			<h2 class="text-xl lg:text-2xl font-semibold tracking-tight text-slate-900">账号管理</h2>
+			<h2 class="text-xl md:text-2xl font-semibold tracking-tight text-slate-900">账号管理</h2>
 			<p class="text-xs sm:text-sm text-slate-500 mt-1">共 {{ accounts|length }} 个账号，支持 Cookie、浏览器密码、GitHub 与 LinuxDO 登录态</p>
 		</div>
 		<button type="button" onclick="showAddModal()"
@@ -16,7 +16,7 @@
 
 	{% if accounts %}
 	<!-- ═══ 移动端卡片列表（lg 以下） ═══ -->
-	<div class="lg:hidden space-y-3" id="mobile-account-list">
+	<div class="md:hidden space-y-3" id="mobile-account-list">
 		{% for acc in accounts %}
 		<div id="mcard-{{ acc.id }}" class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs {% if not acc.enabled %}opacity-75{% endif %}">
 			<div class="flex items-start justify-between gap-2 mb-3">
@@ -70,7 +70,7 @@
 	</div>
 
 	<!-- ═══ 桌面表格（lg 及以上） ═══ -->
-	<div class="hidden lg:block bg-white border border-slate-200 rounded-xl shadow-xs overflow-x-auto">
+	<div class="hidden md:block bg-white border border-slate-200 rounded-xl shadow-xs overflow-x-auto">
 		<table class="min-w-full text-sm">
 			<thead class="bg-slate-50 border-b border-slate-200">
 				<tr>
@@ -156,8 +156,8 @@
 </div>
 
 <!-- 添加/编辑账号弹窗 -->
-<div id="account-modal" class="fixed inset-0 bg-slate-900/45 backdrop-blur-[1px] z-50 hidden items-end lg:items-center justify-center" onclick="if(event.target===this)closeModal()">
-	<div class="bg-white border border-slate-200 shadow-xl w-full max-w-lg mx-0 lg:mx-4 rounded-t-2xl lg:rounded-2xl max-h-[92vh] lg:max-h-[90vh] flex flex-col overflow-hidden safe-bottom">
+<div id="account-modal" class="fixed inset-0 bg-slate-900/45 backdrop-blur-[1px] z-50 hidden items-end md:items-center justify-center" onclick="if(event.target===this)closeModal()">
+	<div class="bg-white border border-slate-200 shadow-xl w-full max-w-lg mx-0 md:mx-4 rounded-t-2xl md:rounded-2xl max-h-[92vh] md:max-h-[90vh] flex flex-col overflow-hidden safe-bottom">
 		<div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
 			<h3 id="modal-title" class="text-base font-semibold text-slate-900">添加账号</h3>
 			<button type="button" onclick="closeModal()" aria-label="关闭" class="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors">✕</button>
@@ -265,8 +265,8 @@
 </div>
 
 <!-- GitHub 授权引导弹窗 -->
-<div id="gh-guide-modal" class="fixed inset-0 bg-slate-900/45 backdrop-blur-[1px] z-50 hidden items-end lg:items-center justify-center" onclick="if(event.target===this)closeGithubGuide()">
-	<div class="bg-white border border-slate-200 w-full max-w-xl rounded-t-2xl lg:rounded-2xl shadow-xl max-h-[92vh] overflow-hidden flex flex-col safe-bottom">
+<div id="gh-guide-modal" class="fixed inset-0 bg-slate-900/45 backdrop-blur-[1px] z-50 hidden items-end md:items-center justify-center" onclick="if(event.target===this)closeGithubGuide()">
+	<div class="bg-white border border-slate-200 w-full max-w-xl rounded-t-2xl md:rounded-2xl shadow-xl max-h-[92vh] overflow-hidden flex flex-col safe-bottom">
 		<div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
 			<h3 class="text-base font-semibold text-slate-900">GitHub 授权登录</h3>
 			<button type="button" onclick="closeGithubGuide()" aria-label="关闭"
@@ -307,8 +307,8 @@
 </div>
 
 <!-- 导入 GitHub 会话弹窗 -->
-<div id="gh-session-modal" class="fixed inset-0 bg-slate-900/45 backdrop-blur-[1px] z-50 hidden items-end lg:items-center justify-center" onclick="if(event.target===this)hideGhSessionModal()">
-	<div class="bg-white border border-slate-200 w-full max-w-xl rounded-t-2xl lg:rounded-2xl shadow-xl max-h-[92vh] overflow-hidden flex flex-col safe-bottom">
+<div id="gh-session-modal" class="fixed inset-0 bg-slate-900/45 backdrop-blur-[1px] z-50 hidden items-end md:items-center justify-center" onclick="if(event.target===this)hideGhSessionModal()">
+	<div class="bg-white border border-slate-200 w-full max-w-xl rounded-t-2xl md:rounded-2xl shadow-xl max-h-[92vh] overflow-hidden flex flex-col safe-bottom">
 		<div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
 			<h3 class="text-base font-semibold text-slate-900">导入 GitHub 会话</h3>
 			<button type="button" onclick="hideGhSessionModal()" aria-label="关闭" class="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-slate-100">✕</button>
