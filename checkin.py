@@ -421,6 +421,7 @@ def _profile_to_info(profile: dict) -> dict:
         'quota': quota,
         'used_quota': used_quota,
         'checked_in': profile.get('checked_in'),
+        'last_login_time': profile.get('last_login_time'),
         'display': display,
         '_balance_unknown': quota is None,
     }
@@ -476,6 +477,7 @@ def _user_info_from_payload(data: dict) -> dict:
         'quota': quota,
         'used_quota': used_quota,
         'checked_in': user_data.get('checked_in'),
+        'last_login_time': user_data.get('last_login_time'),
         'display': f'[MONEY] Balance: ${quota}, Used: ${used_quota}',
     }
 
@@ -642,19 +644,33 @@ def run_check_in_requests(
                     info_before = dict(info_after)
                 print(f'[INFO] {account_name}: HTTP 用户信息不可用 → 浏览器会话数据兜底')
             if info_after.get('success'):
+                # AgentRouter 登录响应里的 localStorage.user.last_login_time 往往是「登录前」的旧值，
+                # 新登录时间在随后的 /api/user/self 才返回，因此合并取最新时间戳做客观判定。
+                candidates = []
+                for ts in (login_at, info_after.get('last_login_time'),
+                           info_before.get('last_login_time') if info_before else None):
+                    try:
+                        if ts:
+                            candidates.append(int(ts))
+                    except Exception:
+                        pass
+                effective_login_at = max(candidates) if candidates else None
+                fresh_login = _login_event_is_fresh(effective_login_at)
+
                 # 判定顺序（有客观证据才算成功，不认 localStorage 的历史 checked_in）：
-                #   1. 本轮登录事件新鲜 或 余额比登录前增加 → 真签到成功
+                #   1. 本轮登录事件新鲜（含 /api/user/self 返回的新 last_login_time）或 余额比登录前增加 → 真签到成功
                 #   2. 今日已经有过登录事件（last_login_time 落在今天）→ 今天确实签过了
                 #   3. 其余 → 今天没签到，判失败（交给补跑/人工处理，绝不包装成成功）
-                if login_checked_in or _balance_increased(info_before, info_after):
+                if login_checked_in or fresh_login or _balance_increased(info_before, info_after):
                     print(f'[INFO] {account_name}: Check-in completed automatically '
-                          f'(login_checked_in={login_checked_in}, '
+                          f'(login_checked_in={login_checked_in}, fresh_login={fresh_login}, '
+                          f'last_login_time={effective_login_at}, '
                           f'{info_before.get("quota") if info_before else None} -> {info_after.get("quota")})')
                     info_after['checkin_status'] = 'success'
                     info_after['checkin_message'] = 'check-in by login'
                     return True, info_before, info_after
-                if _login_event_is_today(login_at):
-                    print(f'[INFO] {account_name}: 今日已登录并签到过（last_login_time 落在今天）')
+                if _login_event_is_today(effective_login_at):
+                    print(f'[INFO] {account_name}: 今日已登录并签到过（last_login_time={effective_login_at} 落在今天）')
                     info_after['checkin_status'] = 'already_checked_in'
                     info_after['checkin_message'] = 'already checked in today (login event today)'
                     return True, info_before, info_after
@@ -1113,10 +1129,14 @@ async def check_in_account(
             retry_checked_in = None
             if retry_login.user_profile and 'checked_in' in retry_login.user_profile:
                 retry_checked_in = bool(retry_login.user_profile.get('checked_in'))
+            retry_fresh = _login_event_is_fresh(retry_login.login_at)
+            if retry_checked_in and not retry_fresh:
+                retry_checked_in = None
             success, info_before2, info_after = run_check_in_requests(
                 retry_cookies, account, account_name, provider_config,
                 api_user_override=retry_api_user, use_proxy=provider_config.use_proxy,
                 login_checked_in=retry_checked_in, fallback_profile=retry_login.user_profile,
+                login_at=retry_login.login_at,
             )
             if info_before2 and info_before2.get('success'):
                 info_before = info_before2

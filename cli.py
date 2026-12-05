@@ -57,7 +57,7 @@ async def _run(args) -> int:
         db_accounts = await get_all_accounts()
         enabled = [a for a in db_accounts if a.get('enabled')]
         if enabled:
-            from web.scheduler import run_checkin_single, run_checkin_task
+            from web.scheduler import run_checkin_single_locked, run_checkin_task
 
             if args.account:
                 try:
@@ -70,7 +70,7 @@ async def _run(args) -> int:
                     return 1
                 row = enabled[index]
                 print(f'[INFO] Running single account: {row.get("name")}')
-                result = await run_checkin_single(row, triggered_by='cli')
+                result = await run_checkin_single_locked(row, triggered_by='cli')
                 print(json.dumps(result, ensure_ascii=False, default=str))
                 return 0 if result.get('success') else 1
 

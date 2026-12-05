@@ -240,6 +240,21 @@ async def _apply_waf_cache(account_row: dict, provider_config: ProviderConfig):
     return no_waf_provider, merged_row
 
 
+async def run_checkin_single_locked(account_row: dict, triggered_by: str = 'manual') -> dict:
+    """带锁的单账号签到入口（供 Web 手动按钮、CLI 单号与会话导入复用），防止连点并发或与定时任务撞车。"""
+    async with _checkin_lock:
+        lock_fd = _acquire_run_lock()
+        if lock_fd is None:
+            msg = '另一个签到任务正在运行，请稍后重试'
+            logger.info(f'[SKIP] {account_row.get("name")}: {msg}')
+            return {'success': False, 'status': 'skipped', 'message': msg}
+        try:
+            return await run_checkin_single(account_row, triggered_by=triggered_by)
+        finally:
+            fcntl.flock(lock_fd, fcntl.LOCK_UN)
+            os.close(lock_fd)
+
+
 async def run_checkin_single(account_row: dict, triggered_by: str = 'manual') -> dict:
     """单账号签到（复用核心 check_in_account 逻辑）。"""
     from checkin import check_in_account

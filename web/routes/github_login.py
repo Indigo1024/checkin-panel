@@ -307,7 +307,7 @@ async def api_github_session_import(account_id: int, request: Request):
     import asyncio
     from core.github_session import import_github_session
     from web.database import get_account
-    from web.scheduler import _checkin_lock, run_checkin_single
+    from web.scheduler import _checkin_lock, run_checkin_single_locked
 
     account = await get_account(account_id)
     if not account:
@@ -326,7 +326,7 @@ async def api_github_session_import(account_id: int, request: Request):
         return JSONResponse({'success': False, 'message': f'导入异常: {str(exc)[:120]}'})
     if ok:
         # 导入成功后自动跑一次签到验证（后台执行，不阻塞响应）
-        asyncio.create_task(run_checkin_single(account, triggered_by='manual'))
+        asyncio.create_task(run_checkin_single_locked(account, triggered_by='manual'))
         return JSONResponse({'success': True, 'message': f'GitHub 会话已同步（@{msg}），已自动触发一次签到，稍后看日志'})
     return JSONResponse({'success': False, 'message': msg})
 

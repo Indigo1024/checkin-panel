@@ -22,12 +22,12 @@ async def api_checkin_all():
 
 @router.post('/api/checkin/{account_id}')
 async def api_checkin_single(account_id: int):
-    from web.scheduler import run_checkin_single
+    from web.scheduler import run_checkin_single_locked
     account = await get_account(account_id)
     if not account:
         return JSONResponse({'success': False, 'message': '账号不存在'})
     try:
-        result = await run_checkin_single(account, triggered_by='manual')
+        result = await run_checkin_single_locked(account, triggered_by='manual')
         status = result.get('status') or ('success' if result.get('success') else 'failed')
         return JSONResponse({
             'success': result['success'],
