@@ -21,7 +21,7 @@ sudo systemctl daemon-reload
 
 ## 2. 准备账号的 VNC 实例配置
 
-为需要登录的账号建立 `/opt/vnc-browser/<instance>.env`（可参考 `deploy/vnc/instance.env.example`）：
+为需要登录的账号建立 `/opt/vnc-browser/<instance>.env`，可参考 `deploy/vnc/instance.env.example`：
 
 ```bash
 sudo mkdir -p /opt/vnc-browser/logs
@@ -43,7 +43,7 @@ chmod +x deploy/vnc/vnc-toggle.sh
 sudo ./deploy/vnc/vnc-toggle.sh on account1
 ```
 
-通过 SSH 本地端口转发访问 noVNC（假设 `WEB_PORT=6081`）：
+通过 SSH 本地端口转发访问 noVNC，假设 `WEB_PORT=6081`：
 
 ```bash
 ssh -L 6081:127.0.0.1:6081 root@your-server
@@ -66,7 +66,7 @@ sudo ./deploy/vnc/vnc-toggle.sh off account1
 docker compose exec checkin python cli.py run --account 1
 ```
 
-## 5. 可选：长期挂着 VNC 通过 CDP 复用（AnyRouter）
+## 5. 可选：长期挂着 VNC 通过 CDP 复用 AnyRouter 账号
 
 如果希望长期保持某个 AnyRouter 账号的浏览器在线，也可以不关对应的 `vnc-chrome@<instance>`，并在面板 `.env` 中配置：
 

@@ -1,30 +1,33 @@
 # checkin-panel
 
-面向 **AnyRouter**（`anyrouter.top`）与 **AgentRouter**（`agentrouter.org`）的自动签到与余额管理面板，附带 Web 管理界面、定时调度、失败自动补跑及宿主机运维模板。
+面向 **AnyRouter** 与 **AgentRouter** 的自动签到与余额管理面板，附带 Web 管理界面、定时调度、失败自动补跑及宿主机运维模板。
+
+两个站点的域名分别是 `anyrouter.top` 和 `agentrouter.org`。
 
 > 项目聚焦这两个站点的实际签到与风控特点做了深度适配；面板内虽保留了「自定义 Provider」入口以尝试兼容其他 NewAPI / OneAPI 站点，但未逐一实测，不保证开箱即用。
 
 ## 实际适配的核心能力
 
-### 1. AnyRouter（`anyrouter.top`）
-- 适配新版前端（`/sign-in`、`/dashboard/overview`、`/profile`）与 `POST /api/user/checkin` 接口。
-- 通过有头 Chromium（配合宿主机 Xvfb）过阿里云 ESA WAF 挑战，直接点击页面「立即签到」按钮，由前端自身携带内存 JWT 发请求。
+### 1. AnyRouter
+- 站点域名 `anyrouter.top`，适配新版前端的 `/sign-in`、`/dashboard/overview`、`/profile` 页面与 `POST /api/user/checkin` 接口。
+- 通过有头 Chromium 配合宿主机 Xvfb 过阿里云 ESA WAF 挑战，直接点击页面「立即签到」按钮，由前端自身携带内存 JWT 发请求。
 - 监听页面自身发出的 `/api/user/self` 响应读取最新余额与已用额度，避免裸请求 `401` 或读取过期的 `localStorage.user` 快照。
-- 遇到直连 `403 http_ratelimit` 时自动记为 `deferred`（限流延后）并尝试代理兜底，不把限流误判成账号掉线。
+- 遇到直连 `403 http_ratelimit` 时自动记为 `deferred`，即限流延后，并尝试代理兜底，不把限流误判成账号掉线。
 
-### 2. AgentRouter（`agentrouter.org`）
+### 2. AgentRouter
+- 站点域名 `agentrouter.org`。
 - 针对「无独立签到接口、每日额度随登录事件发放」的机制，支持 GitHub OAuth、LinuxDO OAuth、邮箱密码与 Cookie / `sk-` 令牌模式。
 - OAuth 重登前先保存站点会话快照；若第三方会话失效则自动回滚快照兜底，避免误清原本可用的站点登录态。
-- 签到判定以客观凭据为准：综合登录回调与 `/api/user/self` 返回的最新 `last_login_time`（以及余额变化）判断是「本次签到成功」「今日已签」还是「失败」，避免被 `localStorage.user.checked_in` 历史快照欺骗。
+- 签到判定以客观凭据为准：综合登录回调与 `/api/user/self` 返回的最新 `last_login_time`，并结合余额变化，判断是「本次签到成功」「今日已签」还是「失败」，避免被 `localStorage.user.checked_in` 历史快照欺骗。
 
 ### 3. Web 面板与调度
-- **响应式 Web 管理页**（FastAPI + Tailwind CSS）：支持仪表盘总览、账号增删改/启停/手动签到、Provider 配置、执行日志筛选与折叠分页、在线修改 Cron 周期。
-- **防并发撞车**：定时主跑、systemd 补跑、Web 手动单号签到与 CLI 单号执行统一走进程内锁 + 跨进程文件锁（`./data/.checkin-run.lock`），串行执行并支持账号间隔（`CHECKIN_ACCOUNT_GAP`）。
-- **后端失败告警（可选，无前端配置页）**：通知能力在后端 `core/notify.py` 实现，**前端没有通知设置界面**。在 `.env` 填写对应环境变量即生效（Web 面板调度仅在某轮存在失败账号时推送；`docker-compose.yml` 已透传 Telegram / 钉钉 / 飞书 / 企业微信 / PushPlus / Server酱 / Bark，不配则静默跳过）。
+- **响应式 Web 管理页**，基于 FastAPI + Tailwind CSS：支持仪表盘总览、账号增删改/启停/手动签到、Provider 配置、执行日志筛选与折叠分页、在线修改 Cron 周期。
+- **防并发撞车**：定时主跑、systemd 补跑、Web 手动单号签到与 CLI 单号执行统一走进程内锁加跨进程文件锁 `./data/.checkin-run.lock`，串行执行，并支持通过 `CHECKIN_ACCOUNT_GAP` 设置账号间隔。
+- **后端失败告警**，可选，前端无配置页：通知能力在后端 `core/notify.py` 实现，**前端没有通知设置界面**。在 `.env` 填写对应环境变量即生效：Web 面板调度仅在某轮存在失败账号时推送；`docker-compose.yml` 已透传 Telegram、钉钉、飞书、企业微信、PushPlus、Server酱、Bark 等通道，不配则静默跳过。
 
 ## 快速开始
 
-要求本机已安装 Docker 与 Docker Compose（v2）。
+要求本机已安装 Docker 与 Docker Compose v2。
 
 ```bash
 git clone https://github.com/Indigo1024/checkin-panel.git
@@ -45,7 +48,7 @@ SECRET_KEY=replace-with-random-hex-string
 docker compose up -d --build
 ```
 
-启动后访问 `http://127.0.0.1:8091`（可通过 `.env` 的 `PANEL_PORT` 调整端口），验证服务状态：
+启动后访问 `http://127.0.0.1:8091`，端口可通过 `.env` 的 `PANEL_PORT` 调整，验证服务状态：
 
 ```bash
 curl http://127.0.0.1:8091/healthz
@@ -65,7 +68,7 @@ docker compose exec checkin python cli.py list
 # 串行执行全部启用账号
 docker compose exec checkin python cli.py run
 
-# 只执行第 1 个启用账号（按数据库 id 排序的 1-based 序号，不是 accounts.id）
+# 只执行第 1 个启用账号：序号按数据库 id 排序、从 1 起，不是 accounts.id
 docker compose exec checkin python cli.py run --account 1
 
 # 仅补跑当天尚未成功的账号
@@ -77,30 +80,30 @@ docker compose exec checkin python cli.py test agentrouter
 
 ## 环境变量说明
 
-完整模板见 [`.env.example`](.env.example)：
+完整模板见仓库根目录的 `.env.example`：
 
 | 变量 | 说明 | 默认值 |
 | --- | --- | --- |
-| `ADMIN_PASSWORD` | Web 面板登录密码（必填） | 无 |
+| `ADMIN_PASSWORD` | Web 面板登录密码，必填 | 无 |
 | `SECRET_KEY` | 登录 Cookie 签名密钥 | `change-me-please` |
 | `PANEL_TITLE` | 面板标题 | `签到管理` |
 | `PANEL_PORT` | 宿主机映射端口 | `8091` |
 | `TZ` | 容器时区 | `Asia/Shanghai` |
-| `CHECKIN_PROXY_URL` | 出口代理（`http://` 或 `socks5://`，AgentRouter 常用） | 空 |
+| `CHECKIN_PROXY_URL` | 出口代理，支持 `http://` 或 `socks5://`，AgentRouter 常用 | 空 |
 | `CHECKIN_HEADLESS` | 浏览器默认是否无头运行 | `true` |
-| `CHECKIN_HEADED_ACCOUNTS` | 走有头模式的账号名（逗号分隔，需配合宿主机 Xvfb） | 空 |
+| `CHECKIN_HEADED_ACCOUNTS` | 走有头模式的账号名，逗号分隔，需配合宿主机 Xvfb | 空 |
 | `CHECKIN_ACCOUNT_ALIASES` | 面板显示名到 Profile 目录名的 JSON 映射 | 空 |
-| `CHECKIN_CDP_HOST` / `CHECKIN_CDP_PORTS` | 复用宿主机已运行 Chromium 的 CDP 端口（JSON 映射） | `host.docker.internal` / 空 |
+| `CHECKIN_CDP_HOST` / `CHECKIN_CDP_PORTS` | 复用宿主机已运行 Chromium 的 CDP 端口，JSON 映射 | `host.docker.internal` / 空 |
 | `CHECKIN_ACCOUNT_GAP` | 连续执行多账号时的间隔秒数 | `45` |
-| `CHECKIN_RETRY_ROUND_LIMIT` | 单轮补跑最多处理的账号数（`0` 表示不限） | `3` |
-| `TELEGRAM_BOT_TOKEN` 等通知变量 | 可选后端告警通道（见 `.env.example`，无前端界面） | 空 |
+| `CHECKIN_RETRY_ROUND_LIMIT` | 单轮补跑最多处理的账号数，设为 `0` 表示不限 | `3` |
+| `TELEGRAM_BOT_TOKEN` 等通知变量 | 可选后端告警通道，详见 `.env.example`，前端无配置界面 | 空 |
 
 ## 目录结构
 
 ```
 .
 ├── checkin.py              # AnyRouter / AgentRouter 核心签到引擎
-├── cli.py                  # CLI 入口（run / list / test）
+├── cli.py                  # CLI 入口，支持 run / list / test
 ├── core/                   # 配置、浏览器自动化、代理、GitHub 会话导入、后端通知
 ├── web/                    # FastAPI 面板、SQLite 数据层、APScheduler 调度、前端模板
 ├── deploy/

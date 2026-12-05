@@ -1,10 +1,10 @@
 # 生产部署指南
 
-本文整理了在 Linux VPS 上长期运行 `checkin-panel`（AnyRouter / AgentRouter 自动签到）的实际做法，包括容器部署、Xvfb 有头显示、宿主机 `systemd` 补跑以及 `restic` 停机一致性备份。
+本文整理了在 Linux VPS 上长期运行 `checkin-panel` 做 AnyRouter / AgentRouter 自动签到的实际做法，包括容器部署、Xvfb 有头显示、宿主机 `systemd` 补跑以及 `restic` 停机一致性备份。
 
 ## 1. 基础容器部署
 
-推荐将项目部署在 `/opt/checkin/app`（与 `deploy/` 模板中的默认路径一致；如更换目录请同步修改单元文件里的路径）：
+推荐将项目部署在 `/opt/checkin/app`，与 `deploy/` 模板中的默认路径一致；如更换目录请同步修改单元文件里的路径：
 
 ```bash
 sudo mkdir -p /opt/checkin
@@ -15,7 +15,7 @@ cp .env.example .env
 chmod 600 .env
 ```
 
-生成随机 `SECRET_KEY` 并填入 `.env`（连同 `ADMIN_PASSWORD` 一起配置）：
+生成随机 `SECRET_KEY` 并填入 `.env`，同时配好 `ADMIN_PASSWORD`：
 
 ```bash
 openssl rand -hex 32
@@ -29,7 +29,7 @@ docker compose up -d --build
 
 建议只监听本机回环或通过 Nginx / Caddy / Cloudflare Tunnel 反代并提供 HTTPS，不要直接暴露明文端口。
 
-## 2. 有头模式（Xvfb 虚拟显示）
+## 2. 有头模式与 Xvfb 虚拟显示
 
 AnyRouter 的阿里云 ESA WAF 与 LinuxDO 授权页的 Cloudflare Turnstile 在纯无头模式下容易被拦，建议通过 `CHECKIN_HEADED_ACCOUNTS` 让这些账号走有头 Chromium，共用宿主机常驻的 `Xvfb` 虚拟显示：
 
@@ -37,7 +37,7 @@ AnyRouter 的阿里云 ESA WAF 与 LinuxDO 授权页的 Cloudflare Turnstile 在
    ```bash
    sudo apt-get update && sudo apt-get install -y xvfb
    ```
-2. 启动一个常驻显示（例如 `:94`），可直接复用 `deploy/vnc/vnc-display@.service`：
+2. 启动一个常驻显示，例如 `:94`，可直接复用 `deploy/vnc/vnc-display@.service`：
    ```bash
    sudo mkdir -p /opt/vnc-browser
    cat <<'EOF' | sudo tee /opt/vnc-browser/panel.env
@@ -67,19 +67,19 @@ systemctl list-timers 'checkin-*'
 
 ## 4. 可选：后端失败告警通知
 
-通知功能纯后端实现，**没有前端配置页面**。如需在某轮定时签到出现失败账号时接收通知，直接在 `.env` 中填入对应通道的变量（如 `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID`、`FEISHU_WEBHOOK`、`BARK_KEY` 等，完整变量见 `.env.example`），再执行 `docker compose up -d` 即可生效。
+通知功能纯后端实现，**没有前端配置页面**。如需在某轮定时签到出现失败账号时接收通知，直接在 `.env` 中填入对应通道的变量，如 `TELEGRAM_BOT_TOKEN` 搭配 `TELEGRAM_CHAT_ID`、`FEISHU_WEBHOOK`、`BARK_KEY` 等，完整变量见 `.env.example`，再执行 `docker compose up -d` 即可生效。
 
-## 5. 定期加密备份（restic）
+## 5. 用 restic 做定期加密备份
 
-所有运行状态都在 `./data`（`checkin.db` 与 `browser_profiles/`）和 `.env` 中。直接热拷贝运行中的 SQLite 或 Chrome Profile 容易损坏状态，建议使用仓库里的 `deploy/backup/backup.sh`：
+所有运行状态都在 `./data` 目录中，包括 `checkin.db` 与 `browser_profiles/`，另外还有 `.env`。直接热拷贝运行中的 SQLite 或 Chrome Profile 容易损坏状态，建议使用仓库里的 `deploy/backup/backup.sh`：
 
-1. 安装 `restic` 与 `rsync`，初始化目标仓库（本地、SFTP 或对象存储均可）：
+1. 安装 `restic` 与 `rsync`，初始化目标仓库，本地、SFTP 或对象存储均可：
    ```bash
    sudo mkdir -p /etc/checkin-backup
    openssl rand -base64 32 | sudo tee /etc/checkin-backup/password >/dev/null
    sudo chmod 600 /etc/checkin-backup/password
    ```
-2. 创建 `/etc/checkin-backup/backup.env`（权限 `600`）：
+2. 创建 `/etc/checkin-backup/backup.env`，权限设为 `600`：
    ```env
    APP_DIR=/opt/checkin/app
    CONTAINER_NAME=checkin-panel
