@@ -1,0 +1,275 @@
+{% extends "base.html" %}
+{% block title %}仪表盘 - {{ panel_title }}{% endblock %}
+{% block content %}
+<div class="space-y-6">
+	<!-- 顶部操作栏 -->
+	<div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+		<div class="min-w-0">
+			<h2 class="text-xl lg:text-2xl font-semibold tracking-tight text-slate-900">仪表盘</h2>
+			<p class="text-xs sm:text-sm text-slate-500 mt-1">下次自动签到：<span id="next-run-text" class="font-medium text-slate-700 tabular-nums">{{ next_run or '未设置' }}</span></p>
+		</div>
+
+		<div class="flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5 w-full lg:w-auto">
+			<div class="flex items-center bg-white border border-slate-200 rounded-lg shadow-xs overflow-hidden w-full sm:w-auto">
+				<span class="px-3 py-2 bg-slate-50 text-slate-600 text-xs font-medium border-r border-slate-200 inline-flex items-center gap-1.5 shrink-0">
+					<svg class="w-3.5 h-3.5 text-slate-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+					周期
+				</span>
+				<select id="schedule-select" onchange="updateSchedule()"
+					class="flex-1 min-w-0 px-3 py-2 bg-white text-slate-800 text-xs font-medium focus:outline-none cursor-pointer">
+					<option value="0 * * * *" {% if cron_expression == '0 * * * *' %}selected{% endif %}>每 1 小时</option>
+					<option value="0 */2 * * *" {% if cron_expression == '0 */2 * * *' %}selected{% endif %}>每 2 小时</option>
+					<option value="0 */4 * * *" {% if cron_expression == '0 */4 * * *' %}selected{% endif %}>每 4 小时</option>
+					<option value="0 */6 * * *" {% if cron_expression == '0 */6 * * *' %}selected{% endif %}>每 6 小时</option>
+					<option value="0 */8 * * *" {% if cron_expression == '0 */8 * * *' %}selected{% endif %}>每 8 小时</option>
+					<option value="0 */12 * * *" {% if cron_expression == '0 */12 * * *' %}selected{% endif %}>每 12 小时</option>
+					<option value="0 7 * * *" {% if cron_expression == '0 7 * * *' %}selected{% endif %}>每天 07:00</option>
+					<option value="0 8 * * *" {% if cron_expression == '0 8 * * *' %}selected{% endif %}>每天 08:00（推荐）</option>
+					<option value="0 19 * * *" {% if cron_expression == '0 19 * * *' %}selected{% endif %}>每天 19:00</option>
+					<option value="0 0 * * *" {% if cron_expression == '0 0 * * *' %}selected{% endif %}>每天 00:00</option>
+					<option value="custom" {% if cron_expression not in ['0 * * * *', '0 */2 * * *', '0 */4 * * *', '0 */6 * * *', '0 */8 * * *', '0 */12 * * *', '0 7 * * *', '0 8 * * *', '0 19 * * *', '0 0 * * *'] %}selected{% endif %}>自定义 Cron</option>
+				</select>
+			</div>
+
+			{% set is_preset = cron_expression in ['0 * * * *', '0 */2 * * *', '0 */4 * * *', '0 */6 * * *', '0 */8 * * *', '0 */12 * * *', '0 7 * * *', '0 8 * * *', '0 19 * * *', '0 0 * * *'] %}
+			<div id="custom-cron-row" class="flex items-center gap-2 w-full sm:w-auto {% if is_preset %}hidden{% endif %}">
+				<input type="text" id="custom-cron" value="{{ cron_expression }}" placeholder="例如：0 8 * * *"
+					class="flex-1 min-w-0 sm:w-40 px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-800 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+					onkeydown="if(event.key==='Enter'){saveCustomCron();}">
+				<button id="btn-save-cron" type="button" onclick="saveCustomCron()"
+					class="px-3 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 active:bg-slate-100 text-slate-700 text-xs font-medium shrink-0 transition-colors">
+					保存
+				</button>
+			</div>
+
+			<button type="button" onclick="runCheckinAll()" id="btn-checkin-all"
+				class="w-full sm:w-auto bg-blue-600 hover:bg-blue-700 active:bg-blue-800 disabled:opacity-60 text-white px-4 py-2 rounded-lg text-sm font-medium shadow-xs transition-colors inline-flex items-center justify-center whitespace-nowrap">
+				<svg class="w-4 h-4 mr-2 shrink-0" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7"/></svg>
+				立即全部签到
+			</button>
+		</div>
+	</div>
+
+	<!-- 统计概览 -->
+	<div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-5 gap-3 sm:gap-4">
+		<div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
+			<p class="text-xs font-medium text-slate-500">账号总数</p>
+			<p class="text-2xl sm:text-3xl font-semibold text-slate-900 mt-1 tabular-nums">{{ accounts|length }}</p>
+		</div>
+		<div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
+			<p class="text-xs font-medium text-slate-500">已启用</p>
+			<p class="text-2xl sm:text-3xl font-semibold text-slate-900 mt-1 tabular-nums">{{ enabled_count }}</p>
+		</div>
+		<div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
+			<p class="text-xs font-medium text-slate-500">今日成功</p>
+			<p class="text-2xl sm:text-3xl font-semibold text-emerald-600 mt-1 tabular-nums">{{ success_count }}</p>
+		</div>
+		<div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
+			<p class="text-xs font-medium text-slate-500">总余额</p>
+			<p class="text-xl sm:text-2xl font-semibold text-slate-900 mt-1 tabular-nums break-all leading-snug">{{ '$%.2f'|format(total_balance) }}</p>
+		</div>
+		<div class="col-span-2 sm:col-span-1 bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
+			<div class="flex items-center justify-between gap-2">
+				<p class="text-xs font-medium text-slate-500">今日失败</p>
+				{% if deferred_count %}
+				<span class="text-[11px] font-medium text-amber-700 bg-amber-50 border border-amber-200 px-1.5 py-0.5 rounded">延后 {{ deferred_count }}</span>
+				{% endif %}
+			</div>
+			<p class="text-2xl sm:text-3xl font-semibold mt-1 tabular-nums {% if failed_count > 0 %}text-rose-600{% else %}text-slate-900{% endif %}">{{ failed_count }}</p>
+		</div>
+	</div>
+
+	<!-- 账号状态 -->
+	<section>
+		<div class="flex items-center justify-between mb-3">
+			<h3 class="text-base font-semibold text-slate-900">账号状态</h3>
+			<a href="/accounts" class="text-xs font-medium text-blue-600 hover:text-blue-700">管理账号 →</a>
+		</div>
+		{% if accounts %}
+		<div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
+			{% for acc in accounts %}
+			<div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs hover:border-slate-300 transition-colors flex flex-col justify-between {% if not acc.enabled %}opacity-75{% endif %}" id="card-{{ acc.id }}">
+				<div>
+					<div class="flex items-center justify-between gap-2 mb-3">
+						<div class="flex items-center gap-2 min-w-0">
+							<span class="w-2 h-2 rounded-full shrink-0 {% if not acc.enabled %}bg-slate-300{% elif acc.last_status in ['success', 'already_checked_in'] %}bg-emerald-500{% elif acc.last_status == 'deferred' %}bg-amber-500{% elif acc.last_status == 'failed' %}bg-rose-500{% else %}bg-slate-400{% endif %}"></span>
+							<h4 class="font-semibold text-slate-900 text-sm truncate" title="{{ acc.name }}">{{ acc.name }}</h4>
+						</div>
+						<span class="shrink-0 text-[11px] px-2 py-0.5 rounded-full border font-medium
+							{% if acc.last_status == 'success' %}bg-emerald-50 text-emerald-700 border-emerald-200
+							{% elif acc.last_status == 'already_checked_in' %}bg-sky-50 text-sky-700 border-sky-200
+							{% elif acc.last_status == 'deferred' %}bg-amber-50 text-amber-700 border-amber-200
+							{% elif acc.last_status == 'failed' %}bg-rose-50 text-rose-700 border-rose-200
+							{% elif acc.last_status == 'disabled' %}bg-slate-100 text-slate-500 border-slate-200
+							{% else %}bg-slate-50 text-slate-600 border-slate-200{% endif %}">
+							{% if acc.last_status == 'success' %}成功
+							{% elif acc.last_status == 'already_checked_in' %}今日已签
+							{% elif acc.last_status == 'deferred' %}限流延后
+							{% elif acc.last_status == 'failed' %}失败
+							{% elif acc.last_status == 'disabled' %}已停用
+							{% else %}未签到{% endif %}
+						</span>
+					</div>
+					<dl class="space-y-1.5 text-xs">
+						<div class="flex justify-between gap-2"><dt class="text-slate-500">平台</dt><dd class="text-slate-800 font-medium truncate">{{ acc.provider }}</dd></div>
+						{% if acc.domain %}<div class="flex justify-between gap-2"><dt class="text-slate-500 shrink-0">域名</dt><dd class="text-slate-700 font-mono truncate" title="{{ acc.domain }}">{{ acc.domain }}</dd></div>{% endif %}
+						<div class="flex justify-between gap-2"><dt class="text-slate-500">认证</dt><dd class="text-slate-700">{% if acc.auth_method == 'browser_login' %}浏览器登录{% elif acc.auth_method == 'github' %}GitHub{% elif acc.auth_method == 'linuxdo' %}LinuxDO{% else %}Cookie{% endif %}</dd></div>
+						<div class="flex justify-between gap-2"><dt class="text-slate-500">余额</dt><dd class="text-slate-900 font-semibold tabular-nums">{{ '$%.2f'|format(acc.last_balance) if acc.last_balance is not none else '-' }}</dd></div>
+						<div class="flex justify-between gap-2"><dt class="text-slate-500">已用</dt><dd class="text-slate-600 tabular-nums">{{ '$%.2f'|format(acc.last_used) if acc.last_used is not none else '-' }}</dd></div>
+						<div class="flex justify-between gap-2"><dt class="text-slate-500">上次签到</dt><dd class="text-slate-600 tabular-nums">{{ acc.last_checkin[:16]|replace('T', ' ') if acc.last_checkin else '-' }}</dd></div>
+					</dl>
+				</div>
+				<div class="mt-3.5 pt-3 border-t border-slate-100 flex items-center justify-between gap-2">
+					<button type="button" onclick="runCheckinSingle({{ acc.id }})"
+						class="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 active:bg-slate-200 text-slate-700 text-xs font-medium transition-colors">
+						手动签到
+					</button>
+				</div>
+			</div>
+			{% endfor %}
+		</div>
+		{% else %}
+		<div class="bg-white border border-slate-200 rounded-xl p-10 text-center">
+			<p class="text-slate-600 text-sm font-medium">暂无账号</p>
+			<a href="/accounts" class="mt-2 inline-block text-sm font-medium text-blue-600 hover:text-blue-700">添加第一个账号 →</a>
+		</div>
+		{% endif %}
+	</section>
+
+	<!-- 最近执行 -->
+	<section>
+		<div class="flex items-center justify-between mb-3 gap-3 flex-wrap">
+			<h3 class="text-base font-semibold text-slate-900">最近执行</h3>
+			<a href="/logs" class="inline-flex items-center px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors">
+				查看全部记录
+			</a>
+		</div>
+		{% if recent_logs %}
+		<!-- 移动端卡片 -->
+		<div class="lg:hidden space-y-2.5">
+			{% for log in recent_logs %}
+			<div class="bg-white border border-slate-200 rounded-xl p-3.5 shadow-xs">
+				<div class="flex items-start justify-between gap-2 mb-1.5">
+					<div class="min-w-0">
+						<h4 class="font-semibold text-slate-900 text-sm truncate" title="{{ log.account_name }}">{{ log.account_name }}</h4>
+						<p class="text-[11px] text-slate-500 mt-0.5 tabular-nums">{{ log.created_at[:16]|replace('T', ' ') }} · {% if log.triggered_by == 'manual' %}手动{% elif log.triggered_by == 'retry' %}补跑{% elif log.triggered_by == 'cli' %}CLI{% else %}定时{% endif %}</p>
+					</div>
+					<span class="shrink-0 inline-flex px-2 py-0.5 rounded-full border text-[11px] font-medium
+						{% if log.status == 'success' %}bg-emerald-50 text-emerald-700 border-emerald-200
+						{% elif log.status == 'already_checked_in' %}bg-sky-50 text-sky-700 border-sky-200
+						{% elif log.status == 'deferred' %}bg-amber-50 text-amber-700 border-amber-200
+						{% else %}bg-rose-50 text-rose-700 border-rose-200{% endif %}">
+						{% if log.status == 'success' %}成功{% elif log.status == 'already_checked_in' %}今日已签{% elif log.status == 'deferred' %}限流延后{% else %}失败{% endif %}
+					</span>
+				</div>
+				{% if log.status not in ['success', 'already_checked_in'] %}
+				<p class="text-xs text-slate-600 leading-snug">{{ log.error_category_label }} · {{ log.error_category_hint }}</p>
+				{% else %}
+				<p class="text-xs font-medium text-slate-700 tabular-nums">余额 {{ '$%.2f'|format(log.balance) if log.balance is not none else '-' }}</p>
+				{% endif %}
+			</div>
+			{% endfor %}
+		</div>
+
+		<!-- 桌面表格 -->
+		<div class="hidden lg:block bg-white border border-slate-200 rounded-xl shadow-xs overflow-x-auto">
+			<table class="min-w-full text-sm">
+				<thead class="bg-slate-50 border-b border-slate-200">
+					<tr>
+						<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">账号</th>
+						<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">平台</th>
+						<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">状态</th>
+						<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">说明</th>
+						<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">余额</th>
+						<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">触发</th>
+						<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">时间</th>
+					</tr>
+				</thead>
+				<tbody class="divide-y divide-slate-100">
+					{% for log in recent_logs %}
+					<tr class="hover:bg-slate-50/70 transition-colors">
+						<td class="px-4 py-3 font-medium text-slate-900"><span class="block max-w-[160px] truncate" title="{{ log.account_name }}">{{ log.account_name }}</span></td>
+						<td class="px-4 py-3 text-slate-600 text-xs">{{ log.provider }}</td>
+						<td class="px-4 py-3">
+							<span class="inline-flex px-2 py-0.5 rounded-full border text-xs font-medium
+								{% if log.status == 'success' %}bg-emerald-50 text-emerald-700 border-emerald-200
+								{% elif log.status == 'already_checked_in' %}bg-sky-50 text-sky-700 border-sky-200
+								{% elif log.status == 'deferred' %}bg-amber-50 text-amber-700 border-amber-200
+								{% else %}bg-rose-50 text-rose-700 border-rose-200{% endif %}">
+								{% if log.status == 'success' %}成功
+								{% elif log.status == 'already_checked_in' %}今日已签
+								{% elif log.status == 'deferred' %}限流延后
+								{% else %}失败{% endif %}
+							</span>
+						</td>
+						<td class="px-4 py-3 text-xs max-w-[260px]">
+							{% if log.status not in ['success', 'already_checked_in'] %}
+							<span class="inline-flex px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-medium mr-1">{{ log.error_category_label }}</span>
+							<span class="text-slate-600">{{ log.error_category_hint }}</span>
+							{% if log.message %}
+							<p class="mt-1 font-mono text-[11px] text-slate-400 truncate" title="{{ log.message }}">{{ log.message }}</p>
+							{% endif %}
+							{% else %}
+							<span class="text-slate-400">-</span>
+							{% endif %}
+						</td>
+						<td class="px-4 py-3 font-medium text-slate-900 tabular-nums">{{ '$%.2f'|format(log.balance) if log.balance is not none else '-' }}</td>
+						<td class="px-4 py-3 text-xs text-slate-600">{% if log.triggered_by == 'manual' %}手动{% elif log.triggered_by == 'retry' %}补跑{% elif log.triggered_by == 'cli' %}CLI{% else %}定时{% endif %}</td>
+						<td class="px-4 py-3 text-xs text-slate-500 tabular-nums whitespace-nowrap">{{ log.created_at[:16]|replace('T', ' ') }}</td>
+					</tr>
+					{% endfor %}
+				</tbody>
+			</table>
+		</div>
+		{% else %}
+		<div class="bg-white border border-slate-200 rounded-xl p-10 text-center">
+			<p class="text-sm text-slate-500">暂无执行记录</p>
+		</div>
+		{% endif %}
+	</section>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function updateSchedule() {
+	const sel = document.getElementById('schedule-select');
+	const customRow = document.getElementById('custom-cron-row');
+	const customInput = document.getElementById('custom-cron');
+	if (sel.value === 'custom') {
+		customRow.classList.remove('hidden');
+		customInput.focus();
+		return;
+	}
+	customRow.classList.add('hidden');
+	applySchedule(sel.value);
+}
+
+function saveCustomCron() {
+	const val = document.getElementById('custom-cron').value.trim();
+	if (!val) { showToast('请输入 cron 表达式', 'error'); return; }
+	applySchedule(val);
+}
+
+async function applySchedule(cronExpr) {
+	try {
+		const res = await fetch('/api/settings/schedule', {
+			method: 'POST',
+			headers: {'Content-Type': 'application/json'},
+			body: JSON.stringify({cron_expression: cronExpr})
+		});
+		const result = await res.json();
+		if (result.success) {
+			showToast('签到周期已更新', 'success');
+			if (result.next_run) {
+				document.getElementById('next-run-text').textContent = result.next_run;
+			}
+		} else {
+			showToast(result.message || '更新失败', 'error');
+		}
+	} catch (e) {
+		showToast('请求失败：' + e.message, 'error');
+	}
+}
+</script>
+{% endblock %}

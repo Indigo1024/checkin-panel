@@ -1,0 +1,11 @@
+[Unit]
+Description=Check-in panel encrypted backup (restic)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/checkin-backup/backup.env
+ExecStart=/opt/checkin/app/deploy/backup/backup.sh
+StandardOutput=append:/var/log/checkin-backup.log
+StandardError=append:/var/log/checkin-backup.log

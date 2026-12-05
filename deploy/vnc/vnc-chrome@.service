@@ -1,0 +1,33 @@
+[Unit]
+Description=VNC %i: Chromium inside checkin-panel image
+After=network-online.target vnc-display@%i.service docker.service
+Wants=network-online.target
+Requires=vnc-display@%i.service
+
+[Service]
+EnvironmentFile=/opt/vnc-browser/%i.env
+ExecStartPre=-/usr/bin/docker rm -f ${CONTAINER_NAME}
+ExecStartPre=-/bin/rm -f ${PROFILE_DIR_HOST}/SingletonLock ${PROFILE_DIR_HOST}/SingletonCookie ${PROFILE_DIR_HOST}/SingletonSocket
+ExecStart=/usr/bin/docker run --rm --ipc=host --name ${CONTAINER_NAME} \
+  -v /tmp/.X11-unix:/tmp/.X11-unix \
+  -v /opt/checkin/app/data:/app/data \
+  -p 127.0.0.1:${CDP_PORT}:${CDP_PORT} \
+  -e DISPLAY=:${DISPLAY_NUM} \
+  checkin-panel:local \
+  /usr/local/bin/playwright-chrome \
+  --no-sandbox --disable-dev-shm-usage --disable-gpu \
+  --disable-features=VizDisplayCompositor,Translate,TranslateUI \
+  --password-store=basic \
+  --app=${SITE_URL} --no-first-run --no-default-browser-check \
+  --disable-translate --disable-infobars --noerrdialogs \
+  --disable-session-crashed-bubble --disable-restore-session-state \
+  --lang=zh-CN --accept-lang=zh-CN,zh \
+  --window-position=0,0 --window-size=${SCREEN_W},${SCREEN_H} \
+  --renderer-process-limit=2 --js-flags="--max-old-space-size=256" \
+  --remote-debugging-port=${CDP_PORT} \
+  --user-data-dir=${PROFILE_DIR}
+Restart=no
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

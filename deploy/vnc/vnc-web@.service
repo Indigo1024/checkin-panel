@@ -1,0 +1,14 @@
+[Unit]
+Description=VNC %i: noVNC web (websockify)
+After=network-online.target vnc-rfb@%i.service
+Wants=network-online.target
+Requires=vnc-rfb@%i.service
+
+[Service]
+EnvironmentFile=/opt/vnc-browser/%i.env
+ExecStart=/usr/bin/websockify --web=/usr/share/novnc 127.0.0.1:${WEB_PORT} 127.0.0.1:${RFB_PORT}
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

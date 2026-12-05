@@ -1,0 +1,180 @@
+{% extends "base.html" %}
+{% block title %}执行日志 - {{ panel_title }}{% endblock %}
+{% block content %}
+<div class="space-y-6">
+	<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+		<div>
+			<h2 class="text-xl lg:text-2xl font-semibold tracking-tight text-slate-900">执行日志</h2>
+			<p class="text-xs sm:text-sm text-slate-500 mt-1">共 {{ total }} 条记录，第 {{ current_page }} / {{ total_pages }} 页</p>
+		</div>
+		<div class="flex items-center gap-2.5 flex-wrap w-full sm:w-auto">
+			<select id="filter-status" onchange="applyFilter()"
+				class="flex-1 sm:flex-none min-w-[130px] px-3 py-2 bg-white border border-slate-200 rounded-lg text-slate-800 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500">
+				<option value="">全部状态</option>
+				<option value="success" {% if filter_status == 'success' %}selected{% endif %}>成功</option>
+				<option value="already_checked_in" {% if filter_status == 'already_checked_in' %}selected{% endif %}>今日已签</option>
+				<option value="deferred" {% if filter_status == 'deferred' %}selected{% endif %}>限流延后</option>
+				<option value="failed" {% if filter_status == 'failed' %}selected{% endif %}>失败</option>
+			</select>
+			<select id="filter-account" onchange="applyFilter()"
+				class="flex-1 sm:flex-none min-w-[140px] px-3 py-2 bg-white border border-slate-200 rounded-lg text-slate-800 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500">
+				<option value="">全部账号</option>
+				{% for acc in accounts %}
+				<option value="{{ acc.id }}" {% if filter_account == acc.id|string %}selected{% endif %}>{{ acc.name }}</option>
+				{% endfor %}
+			</select>
+		</div>
+	</div>
+
+	{% if logs %}
+	<!-- ═══ 移动端卡片列表（lg 以下） ═══ -->
+	<div class="lg:hidden space-y-3">
+		{% for log in logs %}
+		<div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
+			<div class="flex items-start justify-between gap-2 mb-2">
+				<div class="min-w-0">
+					<h4 class="font-semibold text-slate-900 text-sm truncate" title="{{ log.account_name }}">{{ log.account_name }}</h4>
+					<p class="text-[11px] text-slate-500 mt-0.5 tabular-nums">{{ log.created_at[:16]|replace('T', ' ') }} · {{ log.provider }} · {% if log.triggered_by == 'manual' %}手动{% elif log.triggered_by == 'retry' %}补跑{% elif log.triggered_by == 'cli' %}CLI{% else %}定时{% endif %}</p>
+				</div>
+				<span class="shrink-0 inline-flex px-2 py-0.5 rounded-full border text-[11px] font-medium
+					{% if log.status == 'success' %}bg-emerald-50 text-emerald-700 border-emerald-200
+					{% elif log.status == 'already_checked_in' %}bg-sky-50 text-sky-700 border-sky-200
+					{% elif log.status == 'deferred' %}bg-amber-50 text-amber-700 border-amber-200
+					{% else %}bg-rose-50 text-rose-700 border-rose-200{% endif %}">
+					{% if log.status == 'success' %}成功{% elif log.status == 'already_checked_in' %}今日已签{% elif log.status == 'deferred' %}限流延后{% else %}失败{% endif %}
+				</span>
+			</div>
+			<div class="flex items-center gap-3 text-xs text-slate-700 tabular-nums">
+				<span>余额 <strong class="text-slate-900">{{ '$%.2f'|format(log.balance) if log.balance is not none else '-' }}</strong></span>
+				<span class="text-slate-300">|</span>
+				<span>已用 {{ '$%.2f'|format(log.used_quota) if log.used_quota is not none else '-' }}</span>
+			</div>
+			{% if log.status not in ['success', 'already_checked_in'] or log.message %}
+			<div class="mt-2.5 bg-slate-50 border border-slate-100 rounded-lg p-2.5 space-y-1">
+				{% if log.status not in ['success', 'already_checked_in'] %}
+				<div class="flex items-center gap-1.5 flex-wrap">
+					<span class="inline-flex px-1.5 py-0.5 rounded bg-slate-200/80 text-slate-700 text-[11px] font-medium">{{ log.error_category_label }}</span>
+					<span class="text-xs text-slate-600">{{ log.error_category_hint }}</span>
+				</div>
+				{% endif %}
+				{% if log.message %}
+				<details>
+					<summary class="cursor-pointer text-xs font-medium text-blue-600 hover:text-blue-700">查看原始信息</summary>
+					<p class="mt-1.5 px-2.5 py-1.5 rounded border border-slate-200 bg-white font-mono text-[11px] text-slate-700 break-all">{{ log.message }}</p>
+				</details>
+				{% endif %}
+			</div>
+			{% endif %}
+		</div>
+		{% endfor %}
+	</div>
+
+	<!-- ═══ 桌面表格（lg 及以上） ═══ -->
+	<div class="hidden lg:block bg-white border border-slate-200 rounded-xl shadow-xs overflow-x-auto">
+		<table class="min-w-full text-sm">
+			<thead class="bg-slate-50 border-b border-slate-200">
+				<tr>
+					<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">时间</th>
+					<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">账号</th>
+					<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">平台</th>
+					<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">状态</th>
+					<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">余额</th>
+					<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">已用</th>
+					<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">触发</th>
+					<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">信息</th>
+				</tr>
+			</thead>
+			<tbody class="divide-y divide-slate-100">
+				{% for log in logs %}
+				<tr class="hover:bg-slate-50/70 transition-colors">
+					<td class="px-4 py-3 text-slate-500 text-xs tabular-nums whitespace-nowrap">{{ log.created_at[:16]|replace('T', ' ') }}</td>
+					<td class="px-4 py-3 font-medium text-slate-900"><span class="block max-w-[160px] truncate" title="{{ log.account_name }}">{{ log.account_name }}</span></td>
+					<td class="px-4 py-3 text-slate-600 text-xs"><span class="block max-w-[100px] truncate" title="{{ log.provider }}">{{ log.provider }}</span></td>
+					<td class="px-4 py-3">
+						<span class="inline-flex px-2 py-0.5 rounded-full border text-xs font-medium
+							{% if log.status == 'success' %}bg-emerald-50 text-emerald-700 border-emerald-200
+							{% elif log.status == 'already_checked_in' %}bg-sky-50 text-sky-700 border-sky-200
+							{% elif log.status == 'deferred' %}bg-amber-50 text-amber-700 border-amber-200
+							{% else %}bg-rose-50 text-rose-700 border-rose-200{% endif %}">
+							{% if log.status == 'success' %}成功
+							{% elif log.status == 'already_checked_in' %}今日已签
+							{% elif log.status == 'deferred' %}限流延后
+							{% else %}失败{% endif %}
+						</span>
+					</td>
+					<td class="px-4 py-3 font-medium text-slate-900 tabular-nums">{{ '$%.2f'|format(log.balance) if log.balance is not none else '-' }}</td>
+					<td class="px-4 py-3 text-slate-600 tabular-nums">{{ '$%.2f'|format(log.used_quota) if log.used_quota is not none else '-' }}</td>
+					<td class="px-4 py-3 text-xs text-slate-600">{% if log.triggered_by == 'manual' %}手动{% elif log.triggered_by == 'retry' %}补跑{% elif log.triggered_by == 'cli' %}CLI{% else %}定时{% endif %}</td>
+					<td class="px-4 py-3 text-xs max-w-[300px]">
+						{% if log.status not in ['success', 'already_checked_in'] %}
+						<div class="mb-1 flex items-center gap-1.5 flex-wrap">
+							<span class="inline-flex px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[11px] font-medium">{{ log.error_category_label }}</span>
+							<span class="text-slate-600">{{ log.error_category_hint }}</span>
+						</div>
+						{% endif %}
+						{% if log.message %}
+						<details>
+							<summary class="cursor-pointer font-medium text-blue-600 hover:text-blue-700">查看原始信息</summary>
+							<p class="mt-1 px-2.5 py-1.5 rounded border border-slate-200 bg-slate-50 font-mono text-[11px] text-slate-700 break-all">{{ log.message }}</p>
+						</details>
+						{% else %}
+						<span class="text-slate-400">-</span>
+						{% endif %}
+					</td>
+				</tr>
+				{% endfor %}
+			</tbody>
+		</table>
+	</div>
+
+	{% if total_pages > 1 %}
+	<!-- 折叠分页：支持 flex-wrap 与上下页，彻底避免页数多时溢出裁切 -->
+	<nav class="flex items-center justify-center flex-wrap gap-1.5 pt-2" aria-label="分页">
+		{% if current_page > 1 %}
+		<a href="/logs?page={{ current_page - 1 }}&status={{ filter_status or '' }}&account_id={{ filter_account or '' }}"
+			class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors">上一页</a>
+		{% else %}
+		<span class="px-3 py-1.5 rounded-lg border border-slate-100 bg-slate-50 text-slate-400 text-xs font-medium">上一页</span>
+		{% endif %}
+
+		{% for item in page_items %}
+			{% if item == '...' %}
+			<span class="px-2 py-1.5 text-xs text-slate-400 select-none">…</span>
+			{% else %}
+			<a href="/logs?page={{ item }}&status={{ filter_status or '' }}&account_id={{ filter_account or '' }}"
+				class="min-w-[2rem] text-center px-2.5 py-1.5 rounded-lg border text-xs font-medium tabular-nums transition-colors
+				{% if item == current_page %}border-blue-600 bg-blue-600 text-white{% else %}border-slate-200 bg-white hover:bg-slate-50 text-slate-700{% endif %}">
+				{{ item }}
+			</a>
+			{% endif %}
+		{% endfor %}
+
+		{% if current_page < total_pages %}
+		<a href="/logs?page={{ current_page + 1 }}&status={{ filter_status or '' }}&account_id={{ filter_account or '' }}"
+			class="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors">下一页</a>
+		{% else %}
+		<span class="px-3 py-1.5 rounded-lg border border-slate-100 bg-slate-50 text-slate-400 text-xs font-medium">下一页</span>
+		{% endif %}
+	</nav>
+	{% endif %}
+
+	{% else %}
+	<div class="bg-white border border-slate-200 rounded-xl p-10 text-center">
+		<p class="text-sm text-slate-500">暂无执行记录</p>
+	</div>
+	{% endif %}
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+function applyFilter() {
+	const status = document.getElementById('filter-status').value;
+	const account = document.getElementById('filter-account').value;
+	const params = new URLSearchParams();
+	if (status) params.set('status', status);
+	if (account) params.set('account_id', account);
+	window.location.href = '/logs?' + params.toString();
+}
+</script>
+{% endblock %}

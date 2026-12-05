@@ -1,0 +1,14 @@
+[Unit]
+Description=Check-in fallback (retry-only: only failed/deferred accounts)
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/checkin/app
+Environment=CHECKIN_CLI_ARGS=--retry-only
+Environment=CHECKIN_RETRY_ROUND_LIMIT=0
+ExecStart=/bin/bash -c 'exec docker exec -e CHECKIN_RETRY_ROUND_LIMIT=${CHECKIN_RETRY_ROUND_LIMIT:-0} checkin-panel python cli.py run $CHECKIN_CLI_ARGS'
+TimeoutStartSec=5400
+StandardOutput=append:/var/log/checkin-cron.log
+StandardError=append:/var/log/checkin-cron.log

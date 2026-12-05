@@ -1,0 +1,23 @@
+# 敏感配置与本地覆写
+.env
+.env.*
+!.env.example
+docker-compose.override.yml
+
+# 运行时数据与浏览器 profile
+data/
+backups/
+checkin_screenshots/
+
+# 备份与调试临时文件
+*.bak
+*.bak.*
+*.before*
+debug_*.py
+
+# Python 环境与缓存
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/

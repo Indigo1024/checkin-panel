@@ -1,0 +1,15 @@
+[Unit]
+Description=VNC %i: x11vnc server
+After=network-online.target vnc-display@%i.service
+Wants=network-online.target
+Requires=vnc-display@%i.service
+
+[Service]
+EnvironmentFile=/opt/vnc-browser/%i.env
+ExecStart=/usr/bin/x11vnc -display :${DISPLAY_NUM} -rfbport ${RFB_PORT} -localhost -forever -shared -passwd ${VNC_PASS} -noxdamage -repeat -quiet -o /opt/vnc-browser/logs/%i-x11vnc.log
+Restart=always
+SuccessExitStatus=0 2
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

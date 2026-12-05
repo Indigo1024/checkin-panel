@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  syntax-and-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install lightweight web dependencies
+        run: |
+          pip install --no-cache-dir fastapi uvicorn jinja2 aiosqlite apscheduler python-multipart python-dotenv httpx
+
+      - name: Compile all Python files
+        run: |
+          python -m compileall -q .
+
+      - name: Verify app startup and healthz
+        env:
+          ADMIN_PASSWORD: ci-test-password
+          SECRET_KEY: ci-test-secret
+          CHECKIN_DB_PATH: /tmp/ci-checkin.db
+        run: |
+          python - <<'PY'
+          from fastapi.testclient import TestClient
+          from web.app import app
+
+          with TestClient(app) as client:
+              r = client.get('/healthz')
+              assert r.status_code == 200 and r.json().get('ok') is True, r.text
+              r = client.get('/login')
+              assert r.status_code == 200, r.status_code
+              print('CI_SMOKE_OK')
+          PY

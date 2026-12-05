@@ -1,0 +1,356 @@
+{% extends "base.html" %}
+{% block title %}Provider 管理 - {{ panel_title }}{% endblock %}
+{% block content %}
+<div class="space-y-6">
+	<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+		<div>
+			<h2 class="text-xl lg:text-2xl font-semibold tracking-tight text-slate-900">Provider 管理</h2>
+			<p class="text-xs sm:text-sm text-slate-500 mt-1">配置站点域名、签到接口路径与 WAF 绕过参数</p>
+		</div>
+		<button type="button" onclick="showAddProviderModal()"
+			class="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-sm font-medium shadow-xs transition-colors">
+			<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/></svg>
+			添加 Provider
+		</button>
+	</div>
+
+	<!-- ═══ 移动端卡片列表（lg 以下） ═══ -->
+	<div class="lg:hidden space-y-3">
+		{% for p in providers %}
+		<div class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs">
+			<div class="flex items-start justify-between gap-2 mb-3">
+				<h4 class="font-semibold text-slate-900 text-sm truncate" title="{{ p.name }}">{{ p.name }}</h4>
+				{% if p.is_builtin %}
+				<span class="shrink-0 inline-flex px-2 py-0.5 rounded-full border border-sky-200 bg-sky-50 text-sky-700 text-[11px] font-medium">内置</span>
+				{% else %}
+				<span class="shrink-0 inline-flex px-2 py-0.5 rounded-full border border-slate-200 bg-slate-100 text-slate-700 text-[11px] font-medium">自定义</span>
+				{% endif %}
+			</div>
+			<dl class="space-y-1.5 text-xs bg-slate-50 border border-slate-100 rounded-lg p-3">
+				<div class="flex justify-between gap-2">
+					<dt class="text-slate-500 shrink-0">域名</dt>
+					{% if p.domain %}
+					<dd class="font-mono text-slate-800 truncate" title="{{ p.domain }}">{{ p.domain }}</dd>
+					{% else %}
+					<dd class="text-slate-400">模板（账号指定）</dd>
+					{% endif %}
+				</div>
+				<div class="flex justify-between gap-2">
+					<dt class="text-slate-500">WAF 绕过</dt>
+					{% if p.bypass_method %}
+					<dd><span class="inline-flex px-1.5 py-0.5 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-medium">{{ p.bypass_method }}</span></dd>
+					{% else %}
+					<dd class="text-slate-500">无</dd>
+					{% endif %}
+				</div>
+			</dl>
+			{% if not p.is_builtin %}
+			<div class="grid grid-cols-2 gap-2 mt-3">
+				<button type="button" onclick='showEditProviderModal({{ p|tojson }})'
+					class="px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors">编辑</button>
+				<button type="button" onclick="deleteProvider({{ p.name|tojson }})"
+					class="px-3 py-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-medium transition-colors">删除</button>
+			</div>
+			{% endif %}
+		</div>
+		{% endfor %}
+	</div>
+
+	<!-- ═══ 桌面表格（lg 及以上） ═══ -->
+	<div class="hidden lg:block bg-white border border-slate-200 rounded-xl shadow-xs overflow-x-auto">
+		<table class="min-w-full text-sm">
+			<thead class="bg-slate-50 border-b border-slate-200">
+				<tr>
+					<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">名称</th>
+					<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">域名</th>
+					<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">WAF 绕过</th>
+					<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">类型</th>
+					<th class="text-right px-4 py-3 font-medium text-slate-500 text-xs">操作</th>
+				</tr>
+			</thead>
+			<tbody class="divide-y divide-slate-100">
+				{% for p in providers %}
+				<tr class="hover:bg-slate-50/70 transition-colors">
+					<td class="px-4 py-3 font-medium text-slate-900">{{ p.name }}</td>
+					<td class="px-4 py-3 font-mono text-xs text-slate-700">
+						{% if p.domain %}{{ p.domain }}{% else %}<span class="text-slate-400 font-sans">模板（账号指定）</span>{% endif %}
+					</td>
+					<td class="px-4 py-3">
+						{% if p.bypass_method %}
+						<span class="inline-flex px-2 py-0.5 rounded-md bg-amber-50 border border-amber-200 text-amber-800 text-xs font-medium">{{ p.bypass_method }}</span>
+						{% else %}
+						<span class="text-xs text-slate-400">无</span>
+						{% endif %}
+					</td>
+					<td class="px-4 py-3">
+						{% if p.is_builtin %}
+						<span class="inline-flex px-2 py-0.5 rounded-full bg-sky-50 border border-sky-200 text-sky-700 text-xs font-medium">内置</span>
+						{% else %}
+						<span class="inline-flex px-2 py-0.5 rounded-full bg-slate-100 border border-slate-200 text-slate-700 text-xs font-medium">自定义</span>
+						{% endif %}
+					</td>
+					<td class="px-4 py-3 text-right">
+						{% if not p.is_builtin %}
+						<div class="inline-flex items-center gap-1.5">
+							<button type="button" onclick='showEditProviderModal({{ p|tojson }})'
+								class="px-2.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors">编辑</button>
+							<button type="button" onclick="deleteProvider({{ p.name|tojson }})"
+								class="px-2.5 py-1 rounded-md border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-medium transition-colors">删除</button>
+						</div>
+						{% else %}
+						<span class="text-xs text-slate-400">只读</span>
+						{% endif %}
+					</td>
+				</tr>
+				{% endfor %}
+			</tbody>
+		</table>
+	</div>
+</div>
+
+<!-- 添加/编辑 Provider 弹窗 -->
+<div id="provider-modal" class="fixed inset-0 bg-slate-900/45 backdrop-blur-[1px] z-50 hidden items-end lg:items-center justify-center" onclick="if(event.target===this)closeProviderModal()">
+	<div class="bg-white border border-slate-200 shadow-xl w-full max-w-lg mx-0 lg:mx-4 rounded-t-2xl lg:rounded-2xl max-h-[92vh] lg:max-h-[90vh] flex flex-col overflow-hidden safe-bottom">
+		<div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
+			<h3 id="provider-modal-title" class="text-base font-semibold text-slate-900">添加 Provider</h3>
+			<button type="button" onclick="closeProviderModal()" aria-label="关闭" class="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-slate-100">✕</button>
+		</div>
+		<form id="provider-form" onsubmit="submitProvider(event)" class="overflow-y-auto p-5 space-y-4">
+			<input type="hidden" id="provider-edit-name" value="">
+			<div>
+				<label class="block text-xs font-medium text-slate-700 mb-1.5">预设模板</label>
+				<select id="pf-template" onchange="applyProviderTemplate(this.value)" class="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500">
+					<option value="new-api">new-api 标准模板</option>
+					<option value="agentrouter">agentrouter 自动签到模板</option>
+					<option value="custom">完全自定义</option>
+				</select>
+				<p class="text-xs text-slate-500 mt-1">模板仅填充建议值，仍可手动修改全部字段。</p>
+			</div>
+			<div>
+				<label class="block text-xs font-medium text-slate-700 mb-1.5">名称（唯一标识）</label>
+				<input type="text" id="pf-name" required class="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500" placeholder="例如：my-newapi">
+				<p class="text-xs text-slate-500 mt-1">用于关联账号的唯一标识，例如 my-newapi、site-a。</p>
+			</div>
+			<div>
+				<label class="block text-xs font-medium text-slate-700 mb-1.5">域名</label>
+				<input type="url" id="pf-domain" list="provider-domain-suggestions" required class="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 text-sm font-mono placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500" placeholder="https://api.example.com">
+				<p class="text-xs text-slate-500 mt-1">填写站点完整地址，如 https://api.example.com。</p>
+			</div>
+			<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+				<div>
+					<label class="block text-xs font-medium text-slate-700 mb-1.5">登录路径</label>
+					<input type="text" id="pf-login-path" list="provider-login-path-suggestions" value="/login" class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500">
+					<p class="text-[11px] text-slate-500 mt-1">通常为 /login 或 /sign-in</p>
+				</div>
+				<div>
+					<label class="block text-xs font-medium text-slate-700 mb-1.5">签到路径</label>
+					<input type="text" id="pf-signin-path" list="provider-signin-path-suggestions" value="/api/user/checkin" class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500">
+					<p class="text-[11px] text-slate-500 mt-1">留空表示登录即自动签到</p>
+				</div>
+			</div>
+			<div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+				<div>
+					<label class="block text-xs font-medium text-slate-700 mb-1.5">用户信息路径</label>
+					<input type="text" id="pf-userinfo-path" list="provider-userinfo-path-suggestions" value="/api/user/self" class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500">
+					<p class="text-[11px] text-slate-500 mt-1">读取余额的接口，通常 /api/user/self</p>
+				</div>
+				<div>
+					<label class="block text-xs font-medium text-slate-700 mb-1.5">API User Key</label>
+					<input type="text" id="pf-api-user-key" list="provider-api-user-key-suggestions" value="new-api-user" class="w-full px-3 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500">
+					<p class="text-[11px] text-slate-500 mt-1">传递用户 ID 的请求头名</p>
+				</div>
+			</div>
+			<div>
+				<label class="block text-xs font-medium text-slate-700 mb-1.5">WAF 绕过方式</label>
+				<input type="text" id="pf-bypass" list="provider-bypass-suggestions" class="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500" placeholder="例如：waf_cookies；无 WAF 留空">
+			</div>
+			<div>
+				<label class="block text-xs font-medium text-slate-700 mb-1.5">WAF Cookie 名称（逗号分隔）</label>
+				<input type="text" id="pf-waf-cookies" class="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 text-sm font-mono placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500" placeholder="acw_tc, cdn_sec_tc, acw_sc__v2">
+			</div>
+
+			<datalist id="provider-domain-suggestions">
+				<option value="https://new-api.example.com"></option>
+				<option value="https://anyrouter.top"></option>
+				<option value="https://agentrouter.org"></option>
+			</datalist>
+			<datalist id="provider-login-path-suggestions">
+				<option value="/login"></option>
+				<option value="/sign-in"></option>
+			</datalist>
+			<datalist id="provider-signin-path-suggestions">
+				<option value="/api/user/checkin"></option>
+				<option value="/api/user/sign_in"></option>
+			</datalist>
+			<datalist id="provider-userinfo-path-suggestions">
+				<option value="/api/user/self"></option>
+				<option value="/api/user/info"></option>
+			</datalist>
+			<datalist id="provider-api-user-key-suggestions">
+				<option value="new-api-user"></option>
+				<option value="New-Api-User"></option>
+			</datalist>
+			<datalist id="provider-bypass-suggestions">
+				<option value="waf_cookies"></option>
+			</datalist>
+
+			<div class="flex justify-end gap-2.5 pt-3 border-t border-slate-100">
+				<button type="button" onclick="closeProviderModal()" class="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium transition-colors">取消</button>
+				<button type="submit" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition-colors">保存</button>
+			</div>
+		</form>
+	</div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const PROVIDER_TEMPLATES = {
+	'new-api': {
+		domain: 'https://new-api.example.com',
+		login_path: '/login',
+		sign_in_path: '/api/user/checkin',
+		user_info_path: '/api/user/self',
+		api_user_key: 'new-api-user',
+		bypass_method: 'waf_cookies',
+		waf_cookie_names: ['acw_tc'],
+	},
+	agentrouter: {
+		domain: 'https://agentrouter.org',
+		login_path: '/login',
+		sign_in_path: '',
+		user_info_path: '/api/user/self',
+		api_user_key: 'new-api-user',
+		bypass_method: 'waf_cookies',
+		waf_cookie_names: ['acw_tc'],
+	},
+};
+
+function applyProviderTemplate(templateName) {
+	const template = PROVIDER_TEMPLATES[templateName];
+	if (!template) return;
+	document.getElementById('pf-domain').value = template.domain;
+	document.getElementById('pf-login-path').value = template.login_path;
+	document.getElementById('pf-signin-path').value = template.sign_in_path;
+	document.getElementById('pf-userinfo-path').value = template.user_info_path;
+	document.getElementById('pf-api-user-key').value = template.api_user_key;
+	document.getElementById('pf-bypass').value = template.bypass_method || '';
+	document.getElementById('pf-waf-cookies').value = (template.waf_cookie_names || []).join(', ');
+}
+
+function detectTemplate(p) {
+	for (const [name, template] of Object.entries(PROVIDER_TEMPLATES)) {
+		const wafNames = (() => { try { return JSON.parse(p.waf_cookie_names || '[]'); } catch(e) { return []; } })();
+		const wafMatched = JSON.stringify(wafNames) === JSON.stringify(template.waf_cookie_names || []);
+		if (
+			(p.domain || '') === (template.domain || '')
+			&& (p.login_path || '') === (template.login_path || '')
+			&& (p.sign_in_path || '') === (template.sign_in_path || '')
+			&& (p.user_info_path || '') === (template.user_info_path || '')
+			&& (p.api_user_key || '') === (template.api_user_key || '')
+			&& (p.bypass_method || '') === (template.bypass_method || '')
+			&& wafMatched
+		) {
+			return name;
+		}
+	}
+	return 'custom';
+}
+
+function showAddProviderModal() {
+	document.getElementById('provider-modal-title').textContent = '添加 Provider';
+	document.getElementById('provider-edit-name').value = '';
+	document.getElementById('pf-name').value = '';
+	document.getElementById('pf-name').disabled = false;
+	document.getElementById('pf-template').value = 'new-api';
+	applyProviderTemplate('new-api');
+	document.getElementById('provider-modal').classList.remove('hidden');
+	document.getElementById('provider-modal').classList.add('flex');
+}
+function showEditProviderModal(p) {
+	document.getElementById('provider-modal-title').textContent = '编辑 Provider';
+	document.getElementById('provider-edit-name').value = p.name;
+	document.getElementById('pf-name').value = p.name;
+	document.getElementById('pf-name').disabled = true;
+	document.getElementById('pf-domain').value = p.domain;
+	document.getElementById('pf-login-path').value = p.login_path == null ? '/login' : p.login_path;
+	document.getElementById('pf-signin-path').value = p.sign_in_path == null ? '' : p.sign_in_path;
+	document.getElementById('pf-userinfo-path').value = p.user_info_path == null ? '/api/user/self' : p.user_info_path;
+	document.getElementById('pf-api-user-key').value = p.api_user_key == null ? 'new-api-user' : p.api_user_key;
+	document.getElementById('pf-bypass').value = p.bypass_method || '';
+	let wafNames = '';
+	try { wafNames = JSON.parse(p.waf_cookie_names || '[]').join(', '); } catch(e) {}
+	document.getElementById('pf-waf-cookies').value = wafNames;
+	document.getElementById('pf-template').value = detectTemplate(p);
+	document.getElementById('provider-modal').classList.remove('hidden');
+	document.getElementById('provider-modal').classList.add('flex');
+}
+function closeProviderModal() {
+	document.getElementById('provider-modal').classList.add('hidden');
+	document.getElementById('provider-modal').classList.remove('flex');
+}
+
+function isValidProviderDomain(domain) {
+	try {
+		const parsed = new URL(domain);
+		return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && Boolean(parsed.host);
+	} catch (e) {
+		return false;
+	}
+}
+
+function normalizeWafCookieNamesInput(rawValue) {
+	const rawItems = rawValue ? rawValue.split(',').map(s => s.trim()).filter(Boolean) : [];
+	const invalid = rawItems.filter(name => !/^[A-Za-z0-9_-]+$/.test(name));
+	if (invalid.length > 0) {
+		throw new Error('WAF Cookie 名称只能包含字母、数字、下划线或短横线');
+	}
+	return rawItems;
+}
+
+async function submitProvider(e) {
+	e.preventDefault();
+	const editName = document.getElementById('provider-edit-name').value;
+	const name = document.getElementById('pf-name').value.trim();
+	const domain = document.getElementById('pf-domain').value.trim();
+	if (!name || !domain) {
+		showToast('请填写名称和域名', 'error');
+		return;
+	}
+	if (!isValidProviderDomain(domain)) {
+		showToast('域名格式不正确，请使用 http(s):// 开头的完整地址', 'error');
+		return;
+	}
+	let wafCookies = [];
+	try {
+		wafCookies = normalizeWafCookieNamesInput(document.getElementById('pf-waf-cookies').value);
+	} catch (err) {
+		showToast(err.message || 'WAF Cookie 名称格式不正确', 'error');
+		return;
+	}
+	const bypassValue = document.getElementById('pf-bypass').value.trim();
+	const data = {
+		name, domain,
+		login_path: document.getElementById('pf-login-path').value,
+		sign_in_path: document.getElementById('pf-signin-path').value,
+		user_info_path: document.getElementById('pf-userinfo-path').value,
+		api_user_key: document.getElementById('pf-api-user-key').value,
+		bypass_method: bypassValue || null,
+		waf_cookie_names: wafCookies,
+	};
+	const url = editName ? `/api/providers/${editName}` : '/api/providers';
+	const method = editName ? 'PUT' : 'POST';
+	const res = await fetch(url, { method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data) });
+	const result = await res.json();
+	if (result.success) { showToast(editName ? 'Provider 已更新' : 'Provider 已添加', 'success'); setTimeout(() => location.reload(), 500); }
+	else { showToast(result.message || '操作失败', 'error'); }
+}
+async function deleteProvider(name) {
+	if (!confirm(`确定删除 Provider "${name}" 吗？`)) return;
+	const res = await fetch(`/api/providers/${name}`, { method: 'DELETE' });
+	const result = await res.json();
+	if (result.success) { showToast('Provider 已删除', 'success'); setTimeout(() => location.reload(), 500); }
+	else { showToast(result.message || '删除失败', 'error'); }
+}
+</script>
+{% endblock %}

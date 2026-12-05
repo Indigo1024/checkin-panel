@@ -1,0 +1,46 @@
+services:
+  checkin:
+    build: .
+    image: checkin-panel:local
+    container_name: checkin-panel
+    init: true
+    ports:
+      - "${PANEL_PORT:-8091}:8080"
+    volumes:
+      - ./data:/app/data
+      # 如需有头浏览器过 Turnstile/WAF 挑战，挂载宿主机 Xvfb 的 X11 socket
+      - /tmp/.X11-unix:/tmp/.X11-unix
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - PANEL_TITLE=${PANEL_TITLE:-签到管理}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
+      - SECRET_KEY=${SECRET_KEY:-change-me-please}
+      # 代理（可选，支持 http:// 或 socks5://）
+      - CHECKIN_PROXY_URL=${CHECKIN_PROXY_URL:-}
+      # 浏览器与调度参数
+      - CHECKIN_HEADLESS=${CHECKIN_HEADLESS:-true}
+      - CHECKIN_HEADED_ACCOUNTS=${CHECKIN_HEADED_ACCOUNTS:-}
+      - CHECKIN_ACCOUNT_ALIASES=${CHECKIN_ACCOUNT_ALIASES:-}
+      - CHECKIN_CDP_HOST=${CHECKIN_CDP_HOST:-host.docker.internal}
+      - CHECKIN_CDP_PORTS=${CHECKIN_CDP_PORTS:-}
+      - CHECKIN_ACCOUNT_GAP=${CHECKIN_ACCOUNT_GAP:-45}
+      - CHECKIN_RETRY_ROUND_LIMIT=${CHECKIN_RETRY_ROUND_LIMIT:-3}
+      - CHECKIN_WAIT_TIMEOUT_MS=${CHECKIN_WAIT_TIMEOUT_MS:-60000}
+      - DISPLAY=${DISPLAY:-:94}
+      - CHECKIN_BROWSER_PROFILE_DIR=/app/data/browser_profiles
+      - CHECKIN_STATE_DIR=/app/data
+      # 通知渠道（均可选，按需填写）
+      - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
+      - TELEGRAM_CHAT_ID=${TELEGRAM_CHAT_ID:-}
+      - DINGDING_WEBHOOK=${DINGDING_WEBHOOK:-}
+      - FEISHU_WEBHOOK=${FEISHU_WEBHOOK:-}
+      - WEIXIN_WEBHOOK=${WEIXIN_WEBHOOK:-}
+      - PUSHPLUS_TOKEN=${PUSHPLUS_TOKEN:-}
+      - SERVERPUSHKEY=${SERVERPUSHKEY:-}
+      - BARK_KEY=${BARK_KEY:-}
+    mem_limit: 5g
+    memswap_limit: 6g
+    pids_limit: 2048
+    restart: unless-stopped

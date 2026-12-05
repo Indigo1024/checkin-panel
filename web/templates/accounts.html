@@ -1,0 +1,553 @@
+{% extends "base.html" %}
+{% block title %}账号管理 - {{ panel_title }}{% endblock %}
+{% block content %}
+<div class="space-y-6">
+	<div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+		<div>
+			<h2 class="text-xl lg:text-2xl font-semibold tracking-tight text-slate-900">账号管理</h2>
+			<p class="text-xs sm:text-sm text-slate-500 mt-1">共 {{ accounts|length }} 个账号，支持 Cookie、浏览器密码、GitHub 与 LinuxDO 登录态</p>
+		</div>
+		<button type="button" onclick="showAddModal()"
+			class="w-full sm:w-auto inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 active:bg-blue-800 text-white text-sm font-medium shadow-xs transition-colors">
+			<svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M12 6v6m0 0v6m0-6h6m-6 0H6"/></svg>
+			添加账号
+		</button>
+	</div>
+
+	{% if accounts %}
+	<!-- ═══ 移动端卡片列表（lg 以下） ═══ -->
+	<div class="lg:hidden space-y-3" id="mobile-account-list">
+		{% for acc in accounts %}
+		<div id="mcard-{{ acc.id }}" class="bg-white border border-slate-200 rounded-xl p-4 shadow-xs {% if not acc.enabled %}opacity-75{% endif %}">
+			<div class="flex items-start justify-between gap-2 mb-3">
+				<div class="flex items-center gap-2 min-w-0">
+					<span class="w-2 h-2 rounded-full shrink-0 {% if not acc.enabled %}bg-slate-300{% elif acc.last_status in ['success', 'already_checked_in'] %}bg-emerald-500{% elif acc.last_status == 'deferred' %}bg-amber-500{% elif acc.last_status == 'failed' %}bg-rose-500{% else %}bg-slate-400{% endif %}"></span>
+					<h4 class="font-semibold text-slate-900 text-sm truncate" title="{{ acc.name }}">{{ acc.name }}</h4>
+				</div>
+				<span class="shrink-0 text-[11px] px-2 py-0.5 rounded-full border font-medium
+					{% if acc.last_status == 'success' %}bg-emerald-50 text-emerald-700 border-emerald-200
+					{% elif acc.last_status == 'already_checked_in' %}bg-sky-50 text-sky-700 border-sky-200
+					{% elif acc.last_status == 'deferred' %}bg-amber-50 text-amber-700 border-amber-200
+					{% elif acc.last_status == 'failed' %}bg-rose-50 text-rose-700 border-rose-200
+					{% elif acc.last_status == 'disabled' %}bg-slate-100 text-slate-500 border-slate-200
+					{% else %}bg-slate-50 text-slate-600 border-slate-200{% endif %}">
+					{% if acc.last_status == 'success' %}成功
+					{% elif acc.last_status == 'already_checked_in' %}今日已签
+					{% elif acc.last_status == 'deferred' %}限流延后
+					{% elif acc.last_status == 'failed' %}失败
+					{% elif acc.last_status == 'disabled' %}已停用
+					{% else %}未签到{% endif %}
+				</span>
+			</div>
+
+			<dl class="space-y-1.5 text-xs bg-slate-50 border border-slate-100 rounded-lg p-3">
+				<div class="flex justify-between gap-2"><dt class="text-slate-500">平台</dt><dd class="text-slate-800 font-medium truncate">{{ acc.provider }}</dd></div>
+				<div class="flex justify-between gap-2"><dt class="text-slate-500">认证</dt><dd class="text-slate-700">{% if acc.auth_method == 'browser_login' %}浏览器登录{% elif acc.auth_method == 'github' %}GitHub{% elif acc.auth_method == 'linuxdo' %}LinuxDO{% else %}Cookie{% endif %}</dd></div>
+				<div class="flex justify-between gap-2"><dt class="text-slate-500">余额</dt><dd class="text-slate-900 font-semibold tabular-nums">{{ '$%.2f'|format(acc.last_balance) if acc.last_balance is not none else '-' }}</dd></div>
+				<div class="flex justify-between gap-2"><dt class="text-slate-500">上次签到</dt><dd class="text-slate-600 tabular-nums">{{ acc.last_checkin[:16]|replace('T', ' ') if acc.last_checkin else '-' }}</dd></div>
+			</dl>
+
+			<div class="grid grid-cols-2 gap-2 mt-3">
+				<button type="button" onclick="runCheckinSingle({{ acc.id }})"
+					class="px-3 py-2 rounded-lg border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-medium transition-colors">手动签到</button>
+				<button type="button" onclick="toggleAccount({{ acc.id }})"
+					class="px-3 py-2 rounded-lg border text-xs font-medium transition-colors {% if acc.enabled %}border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800{% else %}border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700{% endif %}">
+					{{ '禁用' if acc.enabled else '启用' }}
+				</button>
+				{% if acc.auth_method == 'github' %}
+				<button type="button" onclick="startGithubLogin({{ acc.id }})"
+					class="px-3 py-2 rounded-lg border border-slate-300 bg-slate-800 hover:bg-slate-900 text-white text-xs font-medium transition-colors">GitHub 登录</button>
+				<button type="button" onclick="showGhSessionModal({{ acc.id }})"
+					class="px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors">导入会话</button>
+				{% endif %}
+				<button type="button" onclick='showEditModal({{ acc|tojson }})'
+					class="px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors">编辑</button>
+				<button type="button" onclick="deleteAccount({{ acc.id }}, {{ acc.name|tojson }})"
+					class="px-3 py-2 rounded-lg border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-medium transition-colors">删除</button>
+			</div>
+		</div>
+		{% endfor %}
+	</div>
+
+	<!-- ═══ 桌面表格（lg 及以上） ═══ -->
+	<div class="hidden lg:block bg-white border border-slate-200 rounded-xl shadow-xs overflow-x-auto">
+		<table class="min-w-full text-sm">
+			<thead class="bg-slate-50 border-b border-slate-200">
+				<tr>
+					<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">名称</th>
+					<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">平台</th>
+					<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">认证方式</th>
+					<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">状态</th>
+					<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">余额</th>
+					<th class="text-left px-4 py-3 font-medium text-slate-500 text-xs">上次签到</th>
+					<th class="text-right px-4 py-3 font-medium text-slate-500 text-xs">操作</th>
+				</tr>
+			</thead>
+			<tbody class="divide-y divide-slate-100">
+				{% for acc in accounts %}
+				<tr id="row-{{ acc.id }}" class="hover:bg-slate-50/70 transition-colors {% if not acc.enabled %}opacity-70{% endif %}">
+					<td class="px-4 py-3">
+						<div class="flex items-center gap-2">
+							<span class="w-2 h-2 rounded-full shrink-0 {% if not acc.enabled %}bg-slate-300{% elif acc.last_status in ['success', 'already_checked_in'] %}bg-emerald-500{% elif acc.last_status == 'deferred' %}bg-amber-500{% elif acc.last_status == 'failed' %}bg-rose-500{% else %}bg-slate-400{% endif %}"></span>
+							<span class="font-medium text-slate-900 max-w-[200px] truncate" title="{{ acc.name }}">{{ acc.name }}</span>
+						</div>
+					</td>
+					<td class="px-4 py-3 text-slate-600 text-xs">{{ acc.provider }}</td>
+					<td class="px-4 py-3">
+						{% if acc.auth_method == 'browser_login' %}
+						<span class="inline-flex px-2 py-0.5 rounded-md bg-violet-50 text-violet-700 border border-violet-200 text-xs font-medium">浏览器登录</span>
+						{% elif acc.auth_method == 'github' %}
+						<span class="inline-flex px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 border border-slate-200 text-xs font-medium">GitHub</span>
+						{% elif acc.auth_method == 'linuxdo' %}
+						<span class="inline-flex px-2 py-0.5 rounded-md bg-sky-50 text-sky-700 border border-sky-200 text-xs font-medium">LinuxDO</span>
+						{% else %}
+						<span class="inline-flex px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-xs font-medium">Cookie</span>
+						{% endif %}
+					</td>
+					<td class="px-4 py-3">
+						<span class="inline-flex px-2 py-0.5 rounded-full border text-xs font-medium
+							{% if acc.last_status == 'success' %}bg-emerald-50 text-emerald-700 border-emerald-200
+							{% elif acc.last_status == 'already_checked_in' %}bg-sky-50 text-sky-700 border-sky-200
+							{% elif acc.last_status == 'deferred' %}bg-amber-50 text-amber-700 border-amber-200
+							{% elif acc.last_status == 'failed' %}bg-rose-50 text-rose-700 border-rose-200
+							{% elif acc.last_status == 'disabled' %}bg-slate-100 text-slate-500 border-slate-200
+							{% else %}bg-slate-50 text-slate-600 border-slate-200{% endif %}">
+							{% if acc.last_status == 'success' %}成功
+							{% elif acc.last_status == 'already_checked_in' %}今日已签
+							{% elif acc.last_status == 'deferred' %}限流延后
+							{% elif acc.last_status == 'failed' %}失败
+							{% elif acc.last_status == 'disabled' %}已停用
+							{% else %}未签到{% endif %}
+						</span>
+					</td>
+					<td class="px-4 py-3 font-medium text-slate-900 tabular-nums">{{ '$%.2f'|format(acc.last_balance) if acc.last_balance is not none else '-' }}</td>
+					<td class="px-4 py-3 text-slate-500 text-xs tabular-nums whitespace-nowrap">{{ acc.last_checkin[:16]|replace('T', ' ') if acc.last_checkin else '-' }}</td>
+					<td class="px-4 py-3">
+						<div class="flex items-center justify-end gap-1.5 flex-wrap">
+							<button type="button" onclick="runCheckinSingle({{ acc.id }})"
+								class="px-2.5 py-1 rounded-md border border-blue-200 bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-medium transition-colors">签到</button>
+							{% if acc.auth_method == 'github' %}
+							<button type="button" onclick="startGithubLogin({{ acc.id }})"
+								class="px-2.5 py-1 rounded-md border border-slate-300 bg-slate-800 hover:bg-slate-900 text-white text-xs font-medium transition-colors">GitHub 登录</button>
+							<button type="button" onclick="showGhSessionModal({{ acc.id }})"
+								class="px-2.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors">导入会话</button>
+							{% endif %}
+							<button type="button" onclick="toggleAccount({{ acc.id }})"
+								class="px-2.5 py-1 rounded-md border text-xs font-medium transition-colors {% if acc.enabled %}border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800{% else %}border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-700{% endif %}">
+								{{ '禁用' if acc.enabled else '启用' }}
+							</button>
+							<button type="button" onclick='showEditModal({{ acc|tojson }})'
+								class="px-2.5 py-1 rounded-md border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors">编辑</button>
+							<button type="button" onclick="deleteAccount({{ acc.id }}, {{ acc.name|tojson }})"
+								class="px-2.5 py-1 rounded-md border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-medium transition-colors">删除</button>
+						</div>
+					</td>
+				</tr>
+				{% endfor %}
+			</tbody>
+		</table>
+	</div>
+	{% else %}
+	<div class="bg-white border border-slate-200 rounded-xl p-10 text-center">
+		<p class="text-slate-600 text-sm font-medium mb-2">暂无账号</p>
+		<button type="button" onclick="showAddModal()" class="text-sm font-medium text-blue-600 hover:text-blue-700">添加第一个账号 →</button>
+	</div>
+	{% endif %}
+</div>
+
+<!-- 添加/编辑账号弹窗 -->
+<div id="account-modal" class="fixed inset-0 bg-slate-900/45 backdrop-blur-[1px] z-50 hidden items-end lg:items-center justify-center" onclick="if(event.target===this)closeModal()">
+	<div class="bg-white border border-slate-200 shadow-xl w-full max-w-lg mx-0 lg:mx-4 rounded-t-2xl lg:rounded-2xl max-h-[92vh] lg:max-h-[90vh] flex flex-col overflow-hidden safe-bottom">
+		<div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
+			<h3 id="modal-title" class="text-base font-semibold text-slate-900">添加账号</h3>
+			<button type="button" onclick="closeModal()" aria-label="关闭" class="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-slate-100 transition-colors">✕</button>
+		</div>
+		<form id="account-form" onsubmit="submitAccount(event)" class="overflow-y-auto p-5 space-y-4">
+			<input type="hidden" id="edit-id" value="">
+			<div>
+				<label class="block text-xs font-medium text-slate-700 mb-1.5">名称</label>
+				<input type="text" id="field-name" required
+					class="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+					placeholder="例如：主账号">
+			</div>
+			<div>
+				<label class="block text-xs font-medium text-slate-700 mb-1.5">平台（Provider）</label>
+				<select id="field-provider" onchange="onProviderChange()"
+					class="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500">
+					{% for p in providers %}
+					{% if p.domain %}
+					<option value="{{ p.name }}">{{ p.name }} ({{ p.domain }})</option>
+					{% else %}
+					<option value="{{ p.name }}">{{ p.name }} (需填写域名)</option>
+					{% endif %}
+					{% endfor %}
+				</select>
+			</div>
+			<div id="domain-field" class="hidden">
+				<label class="block text-xs font-medium text-slate-700 mb-1.5">站点域名</label>
+				<input type="url" id="field-domain"
+					class="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+					placeholder="https://your-newapi-site.com">
+				<p class="text-xs text-slate-500 mt-1">该 Provider 为模板，请填写站点完整地址。</p>
+			</div>
+			<div>
+				<label class="block text-xs font-medium text-slate-700 mb-1.5">认证方式</label>
+				<!-- 移动端 2x2、桌面 4 列，避免窄屏裁切或挤出右侧按钮 -->
+				<div class="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1 bg-slate-100 rounded-lg border border-slate-200">
+					<button type="button" id="tab-cookie" onclick="switchAuthMethod('cookie')"
+						class="px-2.5 py-2 rounded-md text-xs font-medium transition-colors whitespace-nowrap">Cookie</button>
+					<button type="button" id="tab-browser" onclick="switchAuthMethod('browser_login')"
+						class="px-2.5 py-2 rounded-md text-xs font-medium transition-colors whitespace-nowrap">浏览器登录</button>
+					<button type="button" id="tab-github" onclick="switchAuthMethod('github')"
+						class="px-2.5 py-2 rounded-md text-xs font-medium transition-colors whitespace-nowrap">GitHub</button>
+					<button type="button" id="tab-linuxdo" onclick="switchAuthMethod('linuxdo')"
+						class="px-2.5 py-2 rounded-md text-xs font-medium transition-colors whitespace-nowrap">LinuxDO</button>
+				</div>
+			</div>
+			<input type="hidden" id="field-auth-method" value="cookie">
+
+			<div id="cookie-fields" class="space-y-3">
+				<div>
+					<label class="block text-xs font-medium text-slate-700 mb-1.5">Cookies 或 API 令牌</label>
+					<textarea id="field-cookies" rows="3"
+						class="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 font-mono text-xs placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+						placeholder='直接粘贴 session 值、sk- 令牌，或 JSON: {"session":"xxx"}'></textarea>
+				</div>
+				<div>
+					<label class="block text-xs font-medium text-slate-700 mb-1.5">API User ID</label>
+					<input type="text" id="field-api-user"
+						class="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 font-mono text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+						placeholder="数字 ID（API 令牌模式可留空）">
+				</div>
+			</div>
+
+			<div id="browser-fields" class="hidden space-y-3">
+				<div class="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600 leading-relaxed">
+					通过浏览器自动登录并完成签到，无需手动提取 Cookie。
+				</div>
+				<div>
+					<label class="block text-xs font-medium text-slate-700 mb-1.5">用户名 / 邮箱</label>
+					<input type="text" id="field-username"
+						class="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+						placeholder="登录用户名或邮箱">
+				</div>
+				<div>
+					<label class="block text-xs font-medium text-slate-700 mb-1.5">密码</label>
+					<input type="password" id="field-password"
+						class="w-full px-3.5 py-2 bg-white border border-slate-300 rounded-lg text-slate-900 text-sm placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+						placeholder="登录密码">
+				</div>
+			</div>
+
+			<div id="linuxdo-fields" class="hidden space-y-2.5">
+				<div class="p-3 bg-sky-50 border border-sky-200 rounded-lg text-xs text-sky-900 leading-relaxed">
+					<strong>LinuxDO 模式</strong>：适用于使用 Linux.do 授权登录的站点，无需填写密码或 Cookie，登录态由服务器的持久化浏览器配置目录保存。
+				</div>
+				<div class="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-600 leading-relaxed">
+					首次使用或会话过期时，按文档拉起临时 VNC 窗口完成一次授权登录即可；后续每天自动复用登录态。登录态按「账号名称」绑定到对应的配置目录（如需改显示名，可在环境变量中配置 <code class="font-mono text-slate-800">CHECKIN_ACCOUNT_ALIASES</code>）。
+				</div>
+			</div>
+
+			<div id="github-fields" class="hidden space-y-2.5">
+				<div class="p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-700 leading-relaxed">
+					<strong>GitHub 模式</strong>：适用于通过 GitHub OAuth 登录的站点。无需填写密码，保存后可在列表点击「导入会话」同步浏览器登录态，或通过临时 VNC 完成首次授权。
+				</div>
+			</div>
+
+			<div class="flex justify-end gap-2.5 pt-3 border-t border-slate-100">
+				<button type="button" onclick="closeModal()"
+					class="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium transition-colors">取消</button>
+				<button type="submit"
+					class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition-colors">保存</button>
+			</div>
+		</form>
+	</div>
+</div>
+
+<!-- GitHub 授权引导弹窗 -->
+<div id="gh-guide-modal" class="fixed inset-0 bg-slate-900/45 backdrop-blur-[1px] z-50 hidden items-end lg:items-center justify-center" onclick="if(event.target===this)closeGithubGuide()">
+	<div class="bg-white border border-slate-200 w-full max-w-xl rounded-t-2xl lg:rounded-2xl shadow-xl max-h-[92vh] overflow-hidden flex flex-col safe-bottom">
+		<div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3 shrink-0">
+			<h3 class="text-base font-semibold text-slate-900">GitHub 授权登录</h3>
+			<button type="button" onclick="closeGithubGuide()" aria-label="关闭"
+				class="w-8 h-8 flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100">✕</button>
+		</div>
+		<div class="p-5 space-y-4 overflow-y-auto">
+			<div class="grid grid-cols-3 gap-2 text-xs text-center">
+				<span class="px-2 py-1.5 rounded-lg bg-slate-100 text-slate-500 font-medium">1. 完成授权</span>
+				<span class="px-2 py-1.5 rounded-lg bg-blue-50 text-blue-700 border border-blue-200 font-semibold">2. 粘贴令牌</span>
+				<span class="px-2 py-1.5 rounded-lg bg-slate-50 text-slate-400 font-medium">3. 完成</span>
+			</div>
+			<p class="text-xs text-slate-600 leading-relaxed">
+				<span id="gh-step1-text">已新开标签页跳转 GitHub，请登录后点 <strong>Authorize</strong>。</span>
+				授权完成后会自动跳回 <span id="gh-guide-domain" class="font-mono break-all font-medium text-slate-800"></span>。
+			</p>
+			<div class="border border-slate-200 bg-slate-50 rounded-xl p-4 space-y-3">
+				<div class="text-sm font-semibold text-slate-900">粘贴站点 API 令牌</div>
+				<p class="text-xs text-slate-600 leading-relaxed">
+					打开站点控制台 → <strong>个人设置 / 令牌</strong>，复制 <code class="font-mono text-slate-800">sk-</code> 开头的令牌粘贴到下方即可。
+				</p>
+				<a id="gh-token-page" href="#" target="_blank" rel="noopener"
+					class="flex items-center justify-center w-full px-3 py-2.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium transition-colors">打开令牌页（新窗口）</a>
+				<input id="gh-token-input" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+					placeholder="粘贴 sk- 开头的 API 令牌"
+					class="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg font-mono text-sm focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500">
+				<button type="button" onclick="collectGithubToken(document.getElementById('gh-guide-id').value)"
+					class="w-full px-3.5 py-2.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition-colors">绑定到面板</button>
+			</div>
+		</div>
+		<div class="px-5 py-3.5 bg-white border-t border-slate-200 flex items-center gap-2.5 shrink-0">
+			<button type="button" onclick="checkGithubCollect(document.getElementById('gh-guide-id').value)"
+				class="flex-1 px-3 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-medium">手动粘贴 Cookie</button>
+			<button type="button" onclick="closeGithubGuide()"
+				class="flex-1 px-3 py-2 rounded-lg bg-slate-900 hover:bg-slate-800 text-white text-xs font-medium">完成</button>
+		</div>
+		<input type="hidden" id="gh-guide-id" value="">
+	</div>
+</div>
+
+<!-- 导入 GitHub 会话弹窗 -->
+<div id="gh-session-modal" class="fixed inset-0 bg-slate-900/45 backdrop-blur-[1px] z-50 hidden items-end lg:items-center justify-center" onclick="if(event.target===this)hideGhSessionModal()">
+	<div class="bg-white border border-slate-200 w-full max-w-xl rounded-t-2xl lg:rounded-2xl shadow-xl max-h-[92vh] overflow-hidden flex flex-col safe-bottom">
+		<div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
+			<h3 class="text-base font-semibold text-slate-900">导入 GitHub 会话</h3>
+			<button type="button" onclick="hideGhSessionModal()" aria-label="关闭" class="w-8 h-8 rounded-lg flex items-center justify-center text-slate-400 hover:text-slate-600 hover:bg-slate-100">✕</button>
+		</div>
+		<div class="p-5 space-y-3 overflow-y-auto">
+			<p class="text-xs text-slate-600 leading-relaxed">服务器自动重走 GitHub OAuth 登录需要有效的 GitHub 登录态。同步一次即可，失效后再重新导入。</p>
+			<ol class="space-y-1.5 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-xl p-3.5 list-decimal list-inside">
+				<li>在电脑浏览器打开 <code class="font-mono text-slate-900">github.com</code> 并确认已登录。</li>
+				<li>按 <code class="font-mono">F12</code> → Network → 刷新，右键一条 github.com 请求选择 <code class="font-mono">Copy as cURL</code>。</li>
+				<li>粘贴到下方提交（也支持 Cookie-Editor JSON 或 <code class="font-mono">a=1; b=2</code> 格式），约 20 秒完成验证。</li>
+			</ol>
+			<textarea id="gh-session-input" rows="5" placeholder="粘贴 Copy as cURL、Cookie-Editor JSON 或 cookie 字符串"
+				class="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-lg font-mono text-xs focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"></textarea>
+			<div id="gh-session-result" class="text-xs font-medium min-h-[1rem]"></div>
+		</div>
+		<div class="px-5 py-3.5 border-t border-slate-200 flex justify-end gap-2.5 shrink-0">
+			<button type="button" onclick="hideGhSessionModal()"
+				class="px-4 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-sm font-medium">取消</button>
+			<button id="gh-session-submit" type="button" onclick="submitGhSession()"
+				class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-sm font-medium">导入并验证</button>
+		</div>
+	</div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+const PROVIDER_DATA = {{ providers|tojson }};
+
+function showGhSessionModal(id) {
+	const wrap = document.getElementById('gh-session-modal');
+	wrap.dataset.accountId = id;
+	document.getElementById('gh-session-input').value = '';
+	document.getElementById('gh-session-result').textContent = '';
+	wrap.classList.remove('hidden');
+	wrap.classList.add('flex');
+}
+function hideGhSessionModal() {
+	const wrap = document.getElementById('gh-session-modal');
+	wrap.classList.add('hidden');
+	wrap.classList.remove('flex');
+}
+async function submitGhSession() {
+	const wrap = document.getElementById('gh-session-modal');
+	const out = document.getElementById('gh-session-result');
+	const raw = document.getElementById('gh-session-input').value;
+	if (!raw.trim()) {
+		out.textContent = '请先粘贴内容再提交';
+		out.className = 'text-xs font-medium text-rose-600';
+		return;
+	}
+	const btn = document.getElementById('gh-session-submit');
+	btn.disabled = true;
+	out.textContent = '正在验证 GitHub 登录态（约 20 秒，请勿关闭窗口）…';
+	out.className = 'text-xs font-medium text-slate-600';
+	try {
+		const res = await fetch('/api/accounts/' + wrap.dataset.accountId + '/github-session/import', {
+			method: 'POST',
+			headers: { 'Content-Type': 'application/json' },
+			body: JSON.stringify({ raw })
+		});
+		const r = await res.json();
+		out.textContent = r.message || (r.success ? '已同步' : '同步失败');
+		out.className = 'text-xs font-medium ' + (r.success ? 'text-emerald-600' : 'text-rose-600');
+	} catch (e) {
+		out.textContent = '请求失败：' + e;
+		out.className = 'text-xs font-medium text-rose-600';
+	} finally {
+		btn.disabled = false;
+	}
+}
+
+function isTemplateProvider(providerName) {
+	const p = PROVIDER_DATA.find(p => p.name === providerName);
+	return p && !p.domain;
+}
+function onProviderChange() {
+	const provider = document.getElementById('field-provider').value;
+	const domainField = document.getElementById('domain-field');
+	if (isTemplateProvider(provider)) {
+		domainField.classList.remove('hidden');
+	} else {
+		domainField.classList.add('hidden');
+		document.getElementById('field-domain').value = '';
+	}
+}
+async function startGithubLogin(id) {
+	const res = await fetch(`/api/accounts/${id}/github-login/start`, { method: 'POST' });
+	const r = await res.json();
+	if (r.success && r.authorize_url) {
+		window.open(r.authorize_url, '_blank');
+		document.getElementById('gh-step1-text').innerHTML = '已新开标签页跳转 GitHub，请登录后点 <strong>Authorize</strong>。';
+		showGithubGuide(id, r.domain);
+		return;
+	}
+	showToast(r.message || '发起 GitHub 授权失败，请尝试「导入会话」或浏览器登录', 'error');
+}
+function showGithubGuide(id, domain) {
+	document.getElementById('gh-guide-id').value = id;
+	document.getElementById('gh-guide-domain').textContent = domain || '(在你的浏览器上完成)';
+	document.getElementById('gh-token-page').href = (domain || '').replace(/\/+$/, '') + '/console/token';
+	document.getElementById('gh-guide-modal').classList.remove('hidden');
+	document.getElementById('gh-guide-modal').classList.add('flex');
+}
+function closeGithubGuide() {
+	document.getElementById('gh-guide-modal').classList.add('hidden');
+	document.getElementById('gh-guide-modal').classList.remove('flex');
+	setTimeout(() => location.reload(), 300);
+}
+async function collectGithubToken(id) {
+	const t = (document.getElementById('gh-token-input').value || '').trim();
+	if (!t) { showToast('请先粘贴 sk- 开头的令牌', 'error'); return; }
+	const res = await fetch(`/api/accounts/${id}/github-login/collect`, {
+		method: 'POST', headers: {'Content-Type': 'application/json'},
+		body: JSON.stringify({cookies: t})
+	});
+	const j = await res.json();
+	if (j.success) { showToast('令牌已绑定，可关闭', 'success'); setTimeout(()=>location.reload(), 600); }
+	else { showToast(j.message || '绑定失败', 'error'); }
+}
+async function checkGithubCollect(id) {
+	const raw = prompt('在站点页面按 F12 → Console 输入 document.cookie 复制结果，粘贴到这里：');
+	if (!raw) return;
+	const res = await fetch(`/api/accounts/${id}/github-login/collect`, {
+		method: 'POST', headers: {'Content-Type': 'application/json'},
+		body: JSON.stringify({ cookies: raw })
+	});
+	const r = await res.json();
+	if (r.success) { showToast('登录态已保存' + (r.user ? '（' + r.user + '）' : ''), 'success'); setTimeout(()=>location.reload(), 600); }
+	else showToast(r.message || '回传失败', 'error');
+}
+
+function switchAuthMethod(method) {
+	document.getElementById('field-auth-method').value = method;
+	const panels = {
+		cookie: ['cookie-fields', 'tab-cookie'],
+		browser_login: ['browser-fields', 'tab-browser'],
+		github: ['github-fields', 'tab-github'],
+		linuxdo: ['linuxdo-fields', 'tab-linuxdo'],
+	};
+	const activeKey = panels[method] ? method : 'cookie';
+	const baseCls = 'px-2.5 py-2 rounded-md text-xs font-medium transition-colors whitespace-nowrap ';
+	for (const [k, [fieldId, tabId]] of Object.entries(panels)) {
+		const fieldEl = document.getElementById(fieldId);
+		const tabEl = document.getElementById(tabId);
+		if (k === activeKey) {
+			fieldEl.classList.remove('hidden');
+			tabEl.className = baseCls + 'bg-white text-blue-700 shadow-xs font-semibold';
+		} else {
+			fieldEl.classList.add('hidden');
+			tabEl.className = baseCls + 'text-slate-600 hover:text-slate-900';
+		}
+	}
+}
+function showAddModal() {
+	document.getElementById('modal-title').textContent = '添加账号';
+	document.getElementById('edit-id').value = '';
+	document.getElementById('field-name').value = '';
+	document.getElementById('field-provider').value = PROVIDER_DATA[0]?.name || 'anyrouter';
+	document.getElementById('field-domain').value = '';
+	document.getElementById('field-cookies').value = '';
+	document.getElementById('field-api-user').value = '';
+	document.getElementById('field-username').value = '';
+	document.getElementById('field-password').value = '';
+	switchAuthMethod('cookie');
+	onProviderChange();
+	document.getElementById('account-modal').classList.remove('hidden');
+	document.getElementById('account-modal').classList.add('flex');
+}
+function showEditModal(acc) {
+	document.getElementById('modal-title').textContent = '编辑账号';
+	document.getElementById('edit-id').value = acc.id;
+	document.getElementById('field-name').value = acc.name;
+	document.getElementById('field-provider').value = acc.provider;
+	document.getElementById('field-domain').value = acc.domain || '';
+	onProviderChange();
+	const method = acc.auth_method || 'cookie';
+	switchAuthMethod(method);
+	if (method === 'browser_login') {
+		document.getElementById('field-username').value = acc.username || '';
+		document.getElementById('field-password').value = acc.password || '';
+		document.getElementById('field-cookies').value = '';
+		document.getElementById('field-api-user').value = '';
+	} else if (method === 'github' || method === 'linuxdo') {
+		document.getElementById('field-username').value = '';
+		document.getElementById('field-password').value = '';
+		document.getElementById('field-cookies').value = '';
+		document.getElementById('field-api-user').value = '';
+	} else {
+		document.getElementById('field-cookies').value = typeof acc.cookies === 'object' ? JSON.stringify(acc.cookies) : (acc.cookies || '');
+		document.getElementById('field-api-user').value = acc.api_user || '';
+		document.getElementById('field-username').value = '';
+		document.getElementById('field-password').value = '';
+	}
+	document.getElementById('account-modal').classList.remove('hidden');
+	document.getElementById('account-modal').classList.add('flex');
+}
+function closeModal() {
+	document.getElementById('account-modal').classList.add('hidden');
+	document.getElementById('account-modal').classList.remove('flex');
+}
+async function submitAccount(e) {
+	e.preventDefault();
+	const id = document.getElementById('edit-id').value;
+	const authMethod = document.getElementById('field-auth-method').value;
+	const data = { name: document.getElementById('field-name').value, provider: document.getElementById('field-provider').value, auth_method: authMethod, domain: document.getElementById('field-domain').value };
+	if (authMethod === 'browser_login') {
+		data.username = document.getElementById('field-username').value;
+		data.password = document.getElementById('field-password').value;
+	} else if (authMethod !== 'github' && authMethod !== 'linuxdo') {
+		data.cookies = document.getElementById('field-cookies').value;
+		data.api_user = document.getElementById('field-api-user').value;
+	}
+	const url = id ? `/api/accounts/${id}` : '/api/accounts';
+	const method = id ? 'PUT' : 'POST';
+	const res = await fetch(url, { method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(data) });
+	const result = await res.json();
+	if (result.success) { showToast(id ? '账号已更新' : '账号已添加', 'success'); setTimeout(() => location.reload(), 500); }
+	else { showToast(result.message || '操作失败', 'error'); }
+}
+async function deleteAccount(id, name) {
+	if (!confirm(`确定删除账号 "${name}" 吗？`)) return;
+	const res = await fetch(`/api/accounts/${id}`, { method: 'DELETE' });
+	const result = await res.json();
+	if (result.success) {
+		showToast('账号已删除', 'success');
+		const row = document.getElementById('row-' + id);
+		if (row) row.remove();
+		const mcard = document.getElementById('mcard-' + id);
+		if (mcard) mcard.remove();
+	} else {
+		showToast(result.message || '删除失败', 'error');
+	}
+}
+async function toggleAccount(id) {
+	const res = await fetch(`/api/accounts/${id}/toggle`, { method: 'POST' });
+	const result = await res.json();
+	if (result.success) { showToast('状态已切换', 'success'); setTimeout(() => location.reload(), 500); }
+	else { showToast(result.message || '操作失败', 'error'); }
+}
+</script>
+{% endblock %}

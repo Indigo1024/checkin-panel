@@ -1,0 +1,13 @@
+[Unit]
+Description=VNC %i: Xvfb virtual display
+After=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=/opt/vnc-browser/%i.env
+ExecStart=/bin/sh -c 'exec /usr/bin/Xvfb ":${DISPLAY_NUM}" -screen 0 "${SCREEN}" -ac -nolisten tcp'
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target

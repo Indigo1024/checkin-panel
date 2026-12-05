@@ -1,0 +1,14 @@
+.git
+.gitignore
+.env
+.env.*
+data
+backups
+checkin_screenshots
+__pycache__
+*.py[cod]
+.venv
+venv
+*.bak*
+*.before*
+debug_*.py
