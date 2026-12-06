@@ -10,15 +10,17 @@
 
 ### 1. AnyRouter
 - 站点域名 `anyrouter.top`，适配新版前端的 `/sign-in`、`/dashboard/overview`、`/profile` 页面与 `POST /api/user/checkin` 接口。
-- 通过有头 Chromium 配合宿主机 Xvfb 过阿里云 ESA WAF 挑战，直接点击页面「立即签到」按钮，由前端自身携带内存 JWT 发请求。
-- 监听页面自身发出的 `/api/user/self` 响应读取最新余额与已用额度，避免裸请求 `401` 或读取过期的 `localStorage.user` 快照。
+- 通过有头 Chromium 配合宿主机 Xvfb 过阿里云 ESA WAF 挑战，直接点击页面「立即签到」按钮，由前端自身携带内存 JWT 发请求，等待按钮真实渲染后再点击。
+- 监听页面自身发出的 `/api/user/self` 与 `/api/user/checkin` 响应读取最新余额与今日签到状态，避免裸 `fetch` 返回 `401` 或读取过期的 `localStorage.user` 快照。
+- 签到结果只认客观凭证：接口返回 `quota_awarded`、额度总额增加或页面状态确认 `checked_in_today` 才计入成功；接口声称已签但无额度证据时记为存疑 `already_checked_in_unverified`，不计入成功并交由补跑复验。
 - 遇到直连 `403 http_ratelimit` 时自动记为 `deferred`，即限流延后，并尝试代理兜底，不把限流误判成账号掉线。
 
 ### 2. AgentRouter
 - 站点域名 `agentrouter.org`。
 - 针对「无独立签到接口、每日额度随登录事件发放」的机制，支持 GitHub OAuth、LinuxDO OAuth、邮箱密码与 Cookie / `sk-` 令牌模式。
 - OAuth 重登前先保存站点会话快照；若第三方会话失效则自动回滚快照兜底，避免误清原本可用的站点登录态。
-- 签到判定以客观凭据为准：综合登录回调与 `/api/user/self` 返回的最新 `last_login_time`，并结合余额变化，判断是「本次签到成功」「今日已签」还是「失败」，避免被 `localStorage.user.checked_in` 历史快照欺骗。
+- 签到判定以客观凭据为准：仅在额度增加或本轮真实登录触发 `checked_in` 时计入成功，不再把「今天登录过」直接当成今日已签，避免被历史快照误导。
+- 针对 WAF 边缘节点偶发空响应或代理链路抖动，OAuth 构造参数读取支持空包重试，用户信息查询采用直连与代理交替重试。
 
 ### 3. Web 面板与调度
 - **响应式 Web 管理页**，基于 FastAPI + Tailwind CSS：支持仪表盘总览、账号增删改/启停/手动签到、Provider 配置、执行日志筛选与折叠分页、在线修改 Cron 周期。
@@ -110,6 +112,7 @@ docker compose exec checkin python cli.py test agentrouter
 │   ├── systemd/            # 宿主机定时兜底与失败补跑单元
 │   ├── vnc/                # 按需启停的 noVNC + Chromium 首次登录模板
 │   └── backup/             # 基于 restic 的停机一致性备份脚本与定时器
+├── tests/                  # 签到判定、状态探测与代理重试回归测试
 └── docs/                   # 生产部署、VNC 登录与排障手册
 ```
 

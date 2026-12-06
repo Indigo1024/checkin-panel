@@ -2,22 +2,25 @@
 
 本手册总结自 AnyRouter 与 AgentRouter 实际运维中的常见问题。
 
-## 1. AnyRouter 签到成功，但余额为空或不变
+## 1. AnyRouter 签到成功但余额为空，或今日已签却误报「签到未发放额度」
 
-AnyRouter 新版前端使用内存 JWT + axios 拦截器自动附加 `Authorization` 头，直接用脚本裸 `fetch('/api/user/self')` 会返回 `401`，而 `localStorage.user` 往往是登录快照，其中 `quota` 常为 `0`。
+AnyRouter 新版前端使用内存 JWT 配合 axios 拦截器自动附加 `Authorization` 头。脚本直接裸 `fetch('/api/user/self')` 或 `fetch('/api/user/checkin')` 都会返回 `401 AUTH_UNAUTHORIZED`，而 `localStorage.user` 往往是旧快照，其中 `quota` 常为 `0`。
 
-- 当前版本通过监听页面自身发出的 `/api/user/self` 响应来提取最新 `quota` / `used_quota`。
+- `v1.0.2` 起同时监听页面自身发出的 `/api/user/self` 与 `/api/user/checkin` 响应：前者用于读取最新余额与已用额度，后者用于读取 `stats.checked_in_today` 判定今日是否已签，避免把「已签到」按钮无发奖误判成失败。
+- 签到结算只认客观证据：接口返回 `quota_awarded`、额度总额增加或确认 `checked_in_today` 为真才计入成功；接口声称已签但无额度证据时记为存疑 `already_checked_in_unverified`，不计入成功并交由补跑复验。
 - 如仍未取到余额，手动跑一次单号 CLI 观察输出：
   ```bash
   docker compose exec checkin python cli.py run --account 1
   ```
 
-## 2. AgentRouter 提示「今日未产生登录事件且余额未增加」或重复重登
+## 2. AgentRouter 提示「今日未产生登录事件且余额未增加」、重复重登或 OAuth 参数缺失
 
 AgentRouter 没有独立签到接口，每日额度在真实登录事件时发放。
 
-- OAuth 回调刚写进 `localStorage.user` 的 `last_login_time` 可能是登录前的旧时间，最新时间戳会在随后的 `/api/user/self` 中返回。`v1.0.1` 起已合并取登录回调与 `/api/user/self` 的最大 `last_login_time` 进行判断，避免首次明明已签到成功却被误判失败并触发二次强制重登。
-- 如仍失败，确认该账号的 GitHub 或 LinuxDO OAuth 授权是否真的过期。
+- `v1.0.2` 起移除了「今天登录过即视为已签」的宽松判定，改为要求额度实际增加或本轮真实登录触发 `checked_in` 才算成功，防止漏签被包装成 `already_checked_in`。
+- OAuth 回调刚写进 `localStorage.user` 的 `last_login_time` 可能是登录前的旧时间，最新时间戳会在随后的 `/api/user/self` 中返回，程序会合并取两者最大值做判断。
+- WAF 边缘节点偶发返回空包，旧版调用 `.json()` 会触发 `Unexpected end of JSON input` 并报 `cannot build LinuxDO OAuth URL`。`v1.0.2` 已改为读取文本后自行解析并最多重试 5 轮，同时在用户信息查询时采用直连与代理交替重试。
+- 如仍失败，确认代理出口是否稳定，以及该账号的 GitHub 或 LinuxDO OAuth 授权是否真的过期。
 
 ## 3. 在面板连续点击多个账号「手动签到」导致超时
 
