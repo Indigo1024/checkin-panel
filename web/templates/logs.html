@@ -15,6 +15,7 @@
 				<option value="already_checked_in" {% if filter_status == 'already_checked_in' %}selected{% endif %}>今日已签</option>
 				<option value="deferred" {% if filter_status == 'deferred' %}selected{% endif %}>限流延后</option>
 				<option value="failed" {% if filter_status == 'failed' %}selected{% endif %}>失败</option>
+				<option value="already_checked_in_unverified" {% if filter_status == 'already_checked_in_unverified' %}selected{% endif %}>存疑未到账</option>
 			</select>
 			<select id="filter-account" onchange="applyFilter()"
 				class="flex-1 sm:flex-none min-w-[140px] px-3 py-2 bg-white border border-slate-200 rounded-lg text-slate-800 text-xs font-medium focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500">
@@ -39,9 +40,9 @@
 				<span class="shrink-0 inline-flex px-2 py-0.5 rounded-full border text-[11px] font-medium
 					{% if log.status == 'success' %}bg-emerald-50 text-emerald-700 border-emerald-200
 					{% elif log.status == 'already_checked_in' %}bg-sky-50 text-sky-700 border-sky-200
-					{% elif log.status == 'deferred' %}bg-amber-50 text-amber-700 border-amber-200
+					{% elif log.status in ['deferred', 'already_checked_in_unverified'] %}bg-amber-50 text-amber-700 border-amber-200
 					{% else %}bg-rose-50 text-rose-700 border-rose-200{% endif %}">
-					{% if log.status == 'success' %}成功{% elif log.status == 'already_checked_in' %}今日已签{% elif log.status == 'deferred' %}限流延后{% else %}失败{% endif %}
+					{% if log.status == 'success' %}成功{% elif log.status == 'already_checked_in' %}今日已签{% elif log.status == 'already_checked_in_unverified' %}存疑未到账{% elif log.status == 'deferred' %}限流延后{% else %}失败{% endif %}
 				</span>
 			</div>
 			<div class="flex items-center gap-3 text-xs text-slate-700 tabular-nums">
@@ -94,7 +95,7 @@
 						<span class="inline-flex px-2 py-0.5 rounded-full border text-xs font-medium
 							{% if log.status == 'success' %}bg-emerald-50 text-emerald-700 border-emerald-200
 							{% elif log.status == 'already_checked_in' %}bg-sky-50 text-sky-700 border-sky-200
-							{% elif log.status == 'deferred' %}bg-amber-50 text-amber-700 border-amber-200
+							{% elif log.status in ['deferred', 'already_checked_in_unverified'] %}bg-amber-50 text-amber-700 border-amber-200
 							{% else %}bg-rose-50 text-rose-700 border-rose-200{% endif %}">
 							{% if log.status == 'success' %}成功
 							{% elif log.status == 'already_checked_in' %}今日已签

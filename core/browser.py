@@ -481,14 +481,19 @@ async def _wait_for_login_shell(page: 'Page', timeout_ms: int) -> bool:
 async def navigate_login_page(
     page: 'Page', login_url: str, timeout_ms: int, *, provider: str = '', account_name: str = ''
 ) -> None:
-    """导航登录页并等待 SPA 渲染完成（3 次重试）。"""
-    attempt_timeout = min(timeout_ms, 60_000)
-    for attempt in range(3):
-        print(f'[INFO] Navigating login page (attempt {attempt + 1}/3): {login_url}')
+    """导航登录页并等待 SPA 渲染完成（多次重试）。
+
+    弱网或代理抖动时，单次 goto 用 60s 超时会拖慢整轮调度；
+    将单次超时收敛到 30s 并最多重试 4 次，加快失败恢复。
+    """
+    attempt_timeout = min(timeout_ms, 30_000)
+    max_attempts = 4
+    for attempt in range(max_attempts):
+        print(f'[INFO] Navigating login page (attempt {attempt + 1}/{max_attempts}): {login_url}')
         try:
             await page.goto(login_url, wait_until='domcontentloaded', timeout=attempt_timeout)
         except Exception as exc:
-            print(f'[WARN] Navigation failed on attempt {attempt + 1}: {exc}')
+            print(f'[WARN] Navigation failed on attempt {attempt + 1}: {str(exc)[:120]}')
         await _settle_page(page, 5 if attempt == 0 else 3, 20_000)
 
         # WAF/document JavaScript and popups must settle before waiting for the SPA shell.
@@ -501,10 +506,10 @@ async def navigate_login_page(
         print(f'[WARN] Login shell not ready on attempt {attempt + 1}')
         if provider and account_name:
             await save_login_screenshot(page, provider, account_name, f'login-shell-attempt-{attempt + 1}')
-        if attempt < 2:
+        if attempt < max_attempts - 1:
             await asyncio.sleep(5)
 
-    raise TimeoutError(f'Login page never rendered: {login_url}')
+    raise TimeoutError(f'Login page never rendered after {max_attempts} attempts: {login_url}')
 
 
 async def has_session_cookie(page: 'Page') -> bool:
@@ -842,33 +847,43 @@ async def confirm_github_oauth(page: 'Page', timeout_ms: int = 10_000) -> bool:
 
 
 async def build_github_oauth_authorize_url(page: 'Page', provider_config, account_name: str) -> str | None:
-    """按前端流程构造 GitHub OAuth 授权 URL（localhost 风格 state）。"""
-    try:
-        oauth_data = await page.evaluate(
-            """async () => {
-                let status = {};
-                try { status = JSON.parse(localStorage.getItem('status') || '{}') || {}; } catch (e) {}
-                let clientId = status.github_client_id;
-                if (!clientId) {
-                    // 退出登录刚清过 localStorage、SPA 还没写回 /api/status 时的直取兜底
-                    try {
-                        const s = await fetch('/api/status', { cache: 'no-store', credentials: 'include' });
-                        const sd = (await s.json()).data || {};
+    """按前端流程构造 GitHub OAuth 授权 URL（localhost 风格 state），对边缘空包重试。"""
+    oauth_data = None
+    for attempt in range(1, 6):
+        try:
+            oauth_data = await page.evaluate(
+                """async () => {
+                    const readJson = async (url) => {
+                        const r = await fetch(url, { cache: 'no-store', credentials: 'include' });
+                        const t = await r.text();
+                        if (!t) return null;
+                        try { return JSON.parse(t); } catch (e) { return null; }
+                    };
+                    let status = {};
+                    try { status = JSON.parse(localStorage.getItem('status') || '{}') || {}; } catch (e) {}
+                    let clientId = status.github_client_id;
+                    if (!clientId) {
+                        // 退出登录刚清过 localStorage、SPA 还没写回 /api/status 时的直取兜底
+                        const sj = await readJson('/api/status');
+                        const sd = (sj && sj.data) || {};
                         clientId = sd.github_client_id || '';
-                    } catch (e) {}
-                }
-                if (!clientId) return null;
-                const response = await fetch('/api/oauth/state?mode=login', { cache: 'no-store' });
-                const data = await response.json();
-                if (!data || !data.success || !data.data) return null;
-                return { clientId, state: data.data };
-            }"""
-        )
-    except Exception as exc:
-        print(f'[WARN] {account_name}: cannot build OAuth URL: {exc}')
-        return None
+                    }
+                    if (!clientId) return null;
+                    const data = await readJson('/api/oauth/state?mode=login');
+                    if (!data || !data.success || !data.data) return null;
+                    return { clientId, state: data.data };
+                }"""
+            )
+        except Exception as exc:
+            print(f'[WARN] {account_name}: cannot build OAuth URL: {exc}')
+            oauth_data = None
+        if isinstance(oauth_data, dict) and oauth_data.get('clientId') and oauth_data.get('state'):
+            break
+        if attempt < 5:
+            print(f'[WARN] {account_name}: GitHub OAuth 参数未就绪（{attempt}/5），{attempt * 2}s 后重试')
+            await page.wait_for_timeout(2000 * attempt)
 
-    if not oauth_data:
+    if not oauth_data or not oauth_data.get('clientId') or not oauth_data.get('state'):
         return None
     client_id = oauth_data['clientId']
     state = oauth_data['state']
@@ -1085,22 +1100,40 @@ async def _finish_with_existing_session(context: 'BrowserContext', page: 'Page',
 
 
 async def build_linuxdo_oauth_authorize_url(page: 'Page', provider_config, account_name: str) -> str | None:
-    """构造 Linux.do（connect.linux.do）OAuth 授权 URL：client_id 取自 /api/status。"""
-    try:
-        data = await page.evaluate(
-            """async () => {
-                const [s, o] = await Promise.all([
-                    fetch('/api/status', { credentials: 'include' }),
-                    fetch('/api/oauth/state', { credentials: 'include' }),
-                ]);
-                const status = (await s.json()).data || {};
-                const state = (await o.json()).data || '';
-                return { clientId: status.linuxdo_client_id || '', state: state };
-            }"""
-        )
-    except Exception as exc:
-        print(f'[WARN] {account_name}: cannot build LinuxDO OAuth URL: {exc}')
-        return None
+    """构造 Linux.do（connect.linux.do）OAuth 授权 URL：client_id 取自 /api/status。
+
+    /api/status 与 /api/oauth/state 在 WAF 边缘节点偶发返回空 body，
+    直接 `.json()` 会抛 SyntaxError: Unexpected end of JSON input，导致账号被判失败。
+    这里改为读取文本后解析并重试，空包或挑战页最多重试 5 轮。
+    """
+    data = None
+    for attempt in range(1, 6):
+        try:
+            data = await page.evaluate(
+                """async () => {
+                    const readJson = async (url) => {
+                        const r = await fetch(url, { credentials: 'include' });
+                        const t = await r.text();
+                        if (!t) return null;
+                        try { const j = JSON.parse(t); return j.data !== undefined ? j.data : j; }
+                        catch { return null; }
+                    };
+                    const status = await readJson('/api/status');
+                    const state = await readJson('/api/oauth/state');
+                    return {
+                        clientId: (status && status.linuxdo_client_id) || '',
+                        state: typeof state === 'string' ? state : ((state && state.state) || ''),
+                    };
+                }"""
+            )
+        except Exception as exc:
+            print(f'[WARN] {account_name}: cannot build LinuxDO OAuth URL: {exc}')
+            data = None
+        if isinstance(data, dict) and data.get('clientId') and data.get('state'):
+            break
+        if attempt < 5:
+            print(f'[WARN] {account_name}: LinuxDO OAuth 参数未就绪（{attempt}/5），{attempt * 2}s 后重试')
+            await page.wait_for_timeout(2000 * attempt)
     if not isinstance(data, dict) or not data.get('clientId') or not data.get('state'):
         print(f'[WARN] {account_name}: LinuxDO OAuth params missing: {str(data)[:120]}')
         return None

@@ -93,18 +93,19 @@
 				<div>
 					<div class="flex items-center justify-between gap-2 mb-3">
 						<div class="flex items-center gap-2 min-w-0">
-							<span class="w-2 h-2 rounded-full shrink-0 {% if not acc.enabled %}bg-slate-300{% elif acc.last_status in ['success', 'already_checked_in'] %}bg-emerald-500{% elif acc.last_status == 'deferred' %}bg-amber-500{% elif acc.last_status == 'failed' %}bg-rose-500{% else %}bg-slate-400{% endif %}"></span>
+							<span class="w-2 h-2 rounded-full shrink-0 {% if not acc.enabled %}bg-slate-300{% elif acc.last_status in ['success', 'already_checked_in'] %}bg-emerald-500{% elif acc.last_status in ['deferred', 'already_checked_in_unverified'] %}bg-amber-500{% elif acc.last_status == 'failed' %}bg-rose-500{% else %}bg-slate-400{% endif %}"></span>
 							<h4 class="font-semibold text-slate-900 text-sm truncate" title="{{ acc.name }}">{{ acc.name }}</h4>
 						</div>
 						<span class="shrink-0 text-[11px] px-2 py-0.5 rounded-full border font-medium
 							{% if acc.last_status == 'success' %}bg-emerald-50 text-emerald-700 border-emerald-200
 							{% elif acc.last_status == 'already_checked_in' %}bg-sky-50 text-sky-700 border-sky-200
-							{% elif acc.last_status == 'deferred' %}bg-amber-50 text-amber-700 border-amber-200
+							{% elif acc.last_status in ['deferred', 'already_checked_in_unverified'] %}bg-amber-50 text-amber-700 border-amber-200
 							{% elif acc.last_status == 'failed' %}bg-rose-50 text-rose-700 border-rose-200
 							{% elif acc.last_status == 'disabled' %}bg-slate-100 text-slate-500 border-slate-200
 							{% else %}bg-slate-50 text-slate-600 border-slate-200{% endif %}">
 							{% if acc.last_status == 'success' %}成功
 							{% elif acc.last_status == 'already_checked_in' %}今日已签
+							{% elif acc.last_status == 'already_checked_in_unverified' %}存疑未到账
 							{% elif acc.last_status == 'deferred' %}限流延后
 							{% elif acc.last_status == 'failed' %}失败
 							{% elif acc.last_status == 'disabled' %}已停用
@@ -148,7 +149,7 @@
 					<tr class="hover:bg-slate-50/70 transition-colors {% if not acc.enabled %}opacity-70{% endif %}">
 						<td class="px-4 py-3">
 							<div class="flex items-center gap-2">
-								<span class="w-2 h-2 rounded-full shrink-0 {% if not acc.enabled %}bg-slate-300{% elif acc.last_status in ['success', 'already_checked_in'] %}bg-emerald-500{% elif acc.last_status == 'deferred' %}bg-amber-500{% elif acc.last_status == 'failed' %}bg-rose-500{% else %}bg-slate-400{% endif %}"></span>
+								<span class="w-2 h-2 rounded-full shrink-0 {% if not acc.enabled %}bg-slate-300{% elif acc.last_status in ['success', 'already_checked_in'] %}bg-emerald-500{% elif acc.last_status in ['deferred', 'already_checked_in_unverified'] %}bg-amber-500{% elif acc.last_status == 'failed' %}bg-rose-500{% else %}bg-slate-400{% endif %}"></span>
 								<span class="font-medium text-slate-900 max-w-[180px] truncate" title="{{ acc.name }}">{{ acc.name }}</span>
 							</div>
 						</td>
@@ -159,13 +160,14 @@
 							<span class="inline-flex px-2 py-0.5 rounded-full border text-xs font-medium
 								{% if acc.last_status == 'success' %}bg-emerald-50 text-emerald-700 border-emerald-200
 								{% elif acc.last_status == 'already_checked_in' %}bg-sky-50 text-sky-700 border-sky-200
-								{% elif acc.last_status == 'deferred' %}bg-amber-50 text-amber-700 border-amber-200
+								{% elif acc.last_status in ['deferred', 'already_checked_in_unverified'] %}bg-amber-50 text-amber-700 border-amber-200
 								{% elif acc.last_status == 'failed' %}bg-rose-50 text-rose-700 border-rose-200
 								{% elif acc.last_status == 'disabled' %}bg-slate-100 text-slate-500 border-slate-200
 								{% else %}bg-slate-50 text-slate-600 border-slate-200{% endif %}">
 								{% if acc.last_status == 'success' %}成功
 								{% elif acc.last_status == 'already_checked_in' %}今日已签
-								{% elif acc.last_status == 'deferred' %}限流延后
+								{% elif acc.last_status == 'already_checked_in_unverified' %}存疑未到账
+							{% elif acc.last_status == 'deferred' %}限流延后
 								{% elif acc.last_status == 'failed' %}失败
 								{% elif acc.last_status == 'disabled' %}已停用
 								{% else %}未签到{% endif %}
@@ -212,9 +214,9 @@
 					<span class="shrink-0 inline-flex px-2 py-0.5 rounded-full border text-[11px] font-medium
 						{% if log.status == 'success' %}bg-emerald-50 text-emerald-700 border-emerald-200
 						{% elif log.status == 'already_checked_in' %}bg-sky-50 text-sky-700 border-sky-200
-						{% elif log.status == 'deferred' %}bg-amber-50 text-amber-700 border-amber-200
+						{% elif log.status in ['deferred', 'already_checked_in_unverified'] %}bg-amber-50 text-amber-700 border-amber-200
 						{% else %}bg-rose-50 text-rose-700 border-rose-200{% endif %}">
-						{% if log.status == 'success' %}成功{% elif log.status == 'already_checked_in' %}今日已签{% elif log.status == 'deferred' %}限流延后{% else %}失败{% endif %}
+						{% if log.status == 'success' %}成功{% elif log.status == 'already_checked_in' %}今日已签{% elif log.status == 'already_checked_in_unverified' %}存疑未到账{% elif log.status == 'deferred' %}限流延后{% else %}失败{% endif %}
 					</span>
 				</div>
 				{% if log.status not in ['success', 'already_checked_in'] %}
@@ -249,7 +251,7 @@
 							<span class="inline-flex px-2 py-0.5 rounded-full border text-xs font-medium
 								{% if log.status == 'success' %}bg-emerald-50 text-emerald-700 border-emerald-200
 								{% elif log.status == 'already_checked_in' %}bg-sky-50 text-sky-700 border-sky-200
-								{% elif log.status == 'deferred' %}bg-amber-50 text-amber-700 border-amber-200
+								{% elif log.status in ['deferred', 'already_checked_in_unverified'] %}bg-amber-50 text-amber-700 border-amber-200
 								{% else %}bg-rose-50 text-rose-700 border-rose-200{% endif %}">
 								{% if log.status == 'success' %}成功
 								{% elif log.status == 'already_checked_in' %}今日已签

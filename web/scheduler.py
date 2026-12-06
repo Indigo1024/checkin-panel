@@ -59,10 +59,25 @@ def _is_already_checked_in_message(message: str | None) -> bool:
     return any(kw.lower() in text for kw in ALREADY_KEYWORDS)
 
 
-def _normalize_status(success: bool, message: str | None) -> tuple[str, bool]:
+def _normalize_status(success: bool, message: str | None,
+                      checkin_status: str | None = None) -> tuple[str, bool]:
+    """归一化状态。以 checkin_status 为准，消息文本只作兜底。
+
+    注意：不能凭消息里出现「already」就判成功——站点在 WAF 干扰下会回「已签到」
+    但额度并未到账。成功与否只认 checkin.py 给出的额度判定结果。
+    """
+    if checkin_status:
+        if checkin_status in ('success', 'already_checked_in'):
+            return checkin_status, True
+        if checkin_status in ('deferred', 'already_checked_in_unverified'):
+            return checkin_status, False
+        if checkin_status == 'failed':
+            return 'failed', False
+    if success:
+        return 'success', True
     if _is_already_checked_in_message(message):
         return 'already_checked_in', True
-    return ('success', True) if success else ('failed', False)
+    return 'failed', False
 
 
 def start_scheduler() -> None:
@@ -282,7 +297,8 @@ async def run_checkin_single(account_row: dict, triggered_by: str = 'manual') ->
         success, _info_before, info_after = await check_in_account(account_config, 0, app_config)
 
         checkin_message = (info_after or {}).get('checkin_message', '') or ''
-        status, success = _normalize_status(success, checkin_message)
+        status, success = _normalize_status(success, checkin_message,
+                                            (info_after or {}).get('checkin_status'))
         balance = (info_after or {}).get('quota') if (info_after or {}).get('success') else None
         used = (info_after or {}).get('used_quota') if (info_after or {}).get('success') else None
 
@@ -361,7 +377,7 @@ async def _run_accounts(accounts: list[dict], triggered_by: str) -> tuple[int, i
             deferred.append(acc)
             logger.info(f'[DEFER] {acc["name"]}: 限流/网络未通，留待下次补跑')
         else:
-            failed_count += 1
+            failed_count += 1  # 含 already_checked_in_unverified（存疑，按未完成补跑）
         if index < len(accounts) and gap > 0:
             await asyncio.sleep(gap)
     if deferred:
@@ -395,7 +411,7 @@ async def _accounts_needing_retry() -> list[dict]:
         # 已达本轮回合上限的号留到下一轮，避免同一出口被连续打满
         if _retry_round_limit() and len(todo) >= _retry_round_limit():
             break
-        if (acc.get('last_status') or '') == 'success':
+        if (acc.get('last_status') or '') in ('success', 'already_checked_in'):
             # 当天已成功（日志读不到时用 last_status 兜底）
             last = str(acc.get('last_checkin') or '')
             if last.startswith(today):

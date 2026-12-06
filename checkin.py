@@ -405,6 +405,79 @@ def _balance_increased(info_before: dict | None, info_after: dict | None) -> boo
         return False
 
 
+def _quota_total(info: dict | None) -> float | None:
+    """额度总额 = 余额 + 已用。消费会挪动两者之间的比例，只有总额才反映「是否到账」。"""
+    if not info:
+        return None
+    try:
+        quota = info.get('quota')
+        used = info.get('used_quota')
+        if quota is None:
+            return None
+        return float(quota) + float(used or 0)
+    except (TypeError, ValueError):
+        return None
+
+
+def _anyrouter_settle(account_name: str, info_before: dict | None, info_after: dict,
+                      api_ok: bool, message: str, claimed: str,
+                      min_award: float = 0.01, already_today: bool = False):
+    """AnyRouter 签到结算：以额度总额实际增加为唯一成功依据。
+
+    站点在 WAF/Turnstile 干扰下会返回 200 但未真正发放额度，仅凭接口 success
+    或按钮点击成功会误报「今日已签」。这里统一按额度总额变化判定：
+
+      - 总额增加          → success（真签到）
+      - 当天已签到过（already_today）→ already_checked_in（正常，不重复发放）
+      - 总额未增但接口/按钮声称已签 → already_checked_in_unverified（存疑，不计成功）
+      - 总额未增且接口未声称      → failed
+    """
+    total_before = _quota_total(info_before)
+    total_after = _quota_total(info_after)
+    delta = None
+    if total_before is not None and total_after is not None:
+        delta = round(total_after - total_before, 2)
+    info_after['quota_total_before'] = total_before
+    info_after['quota_total_after'] = total_after
+
+    # 接口自报发放额度是最强证据：签到接口返回 quota_awarded 就说明额度确实发下来了。
+    # 余额读取经常拿不到（AnyRouter 用内存 JWT，裸 fetch 必 401），不能因读不到就判失败。
+    awarded = info_after.get('quota_awarded')
+
+    if isinstance(awarded, (int, float)) and awarded > 0:
+        info_after.update(success=True, checkin_status='success',
+                          checkin_message=message or claimed)
+        print(f'[SUCCESS] {account_name}: 站点确认发放 +{awarded}（额度过账，跳过余额复核）')
+        return True, info_after
+
+    if delta is not None and delta >= min_award:
+        info_after.update(success=True, checkin_status='success',
+                          checkin_message=message or claimed)
+        print(f'[SUCCESS] {account_name}: 额度到账 +{delta}（{total_before} -> {total_after}）')
+        return True, info_after
+
+    if already_today:
+        # 当天已经签到过：额度不会再发一次，总额不变属正常，不该判成失败或存疑
+        info_after.update(success=True, checkin_status='already_checked_in',
+                          checkin_message=message or 'already checked in today')
+        print(f'[INFO] {account_name}: 今日已签到过，额度不再重复发放（{total_before} -> {total_after}）')
+        return True, info_after
+
+    if api_ok:
+        # 接口声称成功但额度没动：不能算签到成功，标存疑交给补跑复验
+        info_after.update(success=False, checkin_status='already_checked_in_unverified',
+                          checkin_message=f'site claimed checked-in but quota unchanged '
+                                          f'({total_before} -> {total_after})')
+        print(f'[WARN] {account_name}: 站点声称已签但额度未增（{total_before} -> {total_after}）'
+              f'→ 记为存疑，交由补跑复验')
+        return False, info_after
+
+    info_after.update(success=False, checkin_status='failed',
+                      checkin_message=message or 'check-in did not award quota')
+    print(f'[FAILED] {account_name}: 签到未发放额度（{total_before} -> {total_after}）')
+    return False, info_after
+
+
 def _profile_to_info(profile: dict) -> dict:
     """把浏览器会话里的用户数据转成 get_user_info 的结构（HTTP 兜底）。
 
@@ -428,42 +501,51 @@ def _profile_to_info(profile: dict) -> dict:
 
 
 def get_user_info(client, headers, user_info_url: str):
+    """读取用户信息：直连与代理交替尝试，谁通用谁。
+
+    实测两条链路各有不稳定场景：
+      - 直连 /api/user/self：响应快但偶发返回空 body 或 WAF 挑战页
+      - 经代理访问：可能返回 aliyun_waf 挑战页，或出现 TLS 握手超时
+    旧实现只走单链路且遇异常直接返回失败，现在两端交替互补，任一方成功即返回。
+    """
+    MAX_ROUNDS = 4
     last_error = 'unknown'
-    direct_tried = False
-    for attempt in range(1, 3):
+
+    for round_no in range(1, MAX_ROUNDS + 1):
+        direct = _direct_user_info(user_info_url, headers, dict(client.cookies), attempts=1)
+        if direct:
+            return direct
+
         try:
             response = client.get(user_info_url, headers=headers, timeout=30)
         except Exception as e:
-            return {'success': False, 'error': f'Failed: {str(e)[:80]}'}
+            last_error = f'Failed: {str(e)[:80]}'
+            print(f'[WARN] user info proxy error (round {round_no}/{MAX_ROUNDS}): {str(e)[:70]}')
+            time.sleep(min(1.5 * round_no, 5))
+            continue
+
         if response.status_code == 200 and not is_waf_challenge_response(response.text):
             try:
                 data = response.json()
             except ValueError:
-                # 偶发：200 但返回非 JSON（WAF 夹页 / 空响应）→ 先试直连，再短暂等待重试
                 last_error = f'Failed: non-JSON 200 response {response.text[:50]!r}'
-                print(f'[WARN] user info non-JSON 200 (attempt {attempt}/2): {response.text[:60]!r}')
-                if not direct_tried:
-                    direct_tried = True
-                    direct = _direct_user_info(user_info_url, headers, dict(client.cookies))
-                    if direct:
-                        print('[INFO] user info: 代理读取被挡（非 JSON 页）→ 改直连读取成功')
-                        return direct
-                time.sleep(1.5)
+                print(f'[WARN] user info non-JSON 200 (round {round_no}/{MAX_ROUNDS})')
+                time.sleep(1.2)
                 continue
             if data.get('success'):
                 return _user_info_from_payload(data)
             return {'success': False, 'error': 'API returned success=false'}
         if is_waf_challenge_response(response.text):
-            # 代理出口 IP 被 WAF 盯上时，直连往往能过（实测 agentrouter 的 LinuxDO 账号：
-            # 走代理 → aliyun_waf 挑战页；直连 → 正常 JSON）。
-            if not direct_tried:
-                direct_tried = True
-                direct = _direct_user_info(user_info_url, headers, dict(client.cookies))
-                if direct:
-                    print('[INFO] user info: WAF 挑战 → 改直连读取成功')
-                    return direct
-            return {'success': False, 'error': 'WAF challenge', '_waf_challenge': True}
-        return {'success': False, 'error': f'HTTP {response.status_code}'}
+            last_error = 'WAF challenge'
+            print(f'[WARN] user info WAF 挑战页 (round {round_no}/{MAX_ROUNDS})')
+            time.sleep(min(1.5 * round_no, 5))
+            continue
+        last_error = f'HTTP {response.status_code}'
+        if response.status_code >= 500:
+            time.sleep(min(1.5 * round_no, 5))
+            continue
+        return {'success': False, 'error': last_error}
+    print(f'[WARN] user info 直连/代理各 {MAX_ROUNDS} 轮均失败: {last_error}')
     return {'success': False, 'error': last_error}
 
 
@@ -482,17 +564,36 @@ def _user_info_from_payload(data: dict) -> dict:
     }
 
 
-def _direct_user_info(user_info_url: str, headers: dict, cookies: dict) -> dict | None:
-    """直连（不走代理）读一次用户信息；失败返回 None。"""
-    try:
-        with httpx.Client(http2=True, timeout=30.0, follow_redirects=True, cookies=cookies) as direct:
-            r = direct.get(user_info_url, headers=headers, timeout=30)
-        if r.status_code == 200 and not is_waf_challenge_response(r.text):
-            data = r.json()
-            if data.get('success'):
-                return _user_info_from_payload(data)
-    except Exception as exc:  # nosec B110
-        print(f'[INFO] user info direct retry failed: {str(exc)[:80]}')
+def _direct_user_info(user_info_url: str, headers: dict, cookies: dict, attempts: int = 3) -> dict | None:
+    """直连（不走代理）读用户信息，带重试。
+
+    直连多数时候能快速返回 JSON，但偶发返回空 body；代理则可能返回 WAF 挑战页或超时。
+    两条路径互补重试，降低单链路抖动导致的误判。
+    """
+    last = ''
+    for attempt in range(1, attempts + 1):
+        try:
+            with httpx.Client(http2=True, timeout=30.0, follow_redirects=True, cookies=cookies) as direct:
+                r = direct.get(user_info_url, headers=headers, timeout=30)
+            if r.status_code == 200 and not is_waf_challenge_response(r.text):
+                try:
+                    data = r.json()
+                except ValueError:
+                    last = f'非 JSON 空响应（前 40 字: {r.text[:40]!r}）'
+                    data = None
+                if data is not None:
+                    if data.get('success'):
+                        return _user_info_from_payload(data)
+                    return None
+            elif is_waf_challenge_response(r.text):
+                last = 'WAF 页面'
+            else:
+                last = f'HTTP {r.status_code}'
+        except Exception as exc:
+            last = str(exc)[:80]
+        if attempt < attempts:
+            time.sleep(0.8 * attempt)
+    print(f'[WARN] user info direct 失败 {attempts} 次: {last}')
     return None
 
 
@@ -656,24 +757,36 @@ def run_check_in_requests(
                         pass
                 effective_login_at = max(candidates) if candidates else None
                 fresh_login = _login_event_is_fresh(effective_login_at)
+                increased = _balance_increased(info_before, info_after)
 
-                # 判定顺序（有客观证据才算成功，不认 localStorage 的历史 checked_in）：
-                #   1. 本轮登录事件新鲜（含 /api/user/self 返回的新 last_login_time）或 余额比登录前增加 → 真签到成功
-                #   2. 今日已经有过登录事件（last_login_time 落在今天）→ 今天确实签过了
-                #   3. 其余 → 今天没签到，判失败（交给补跑/人工处理，绝不包装成成功）
-                if login_checked_in or fresh_login or _balance_increased(info_before, info_after):
+                # 判定顺序（只有客观证据才算成功；不认 localStorage 的历史 checked_in）：
+                #   1. 额度总额比登录前增加 → 真签到（最硬的证据）
+                #   2. 登录响应 checked_in=true 且登录事件是刚产生的 → 真签到
+                #   3. 其余一律不算成功，含「今天登录过但额度没动」。
+                #      last_login_time 每次访问站点都会刷新，只代表「今天来过」，
+                #      不代表「今天领到额度」；凭它判成功正是此前把漏签报成已签的根因。
+                if increased or (login_checked_in and fresh_login):
                     print(f'[INFO] {account_name}: Check-in completed automatically '
-                          f'(login_checked_in={login_checked_in}, fresh_login={fresh_login}, '
-                          f'last_login_time={effective_login_at}, '
+                          f'(increased={increased}, login_checked_in={login_checked_in}, '
+                          f'fresh_login={fresh_login}, last_login_time={effective_login_at}, '
                           f'{info_before.get("quota") if info_before else None} -> {info_after.get("quota")})')
                     info_after['checkin_status'] = 'success'
                     info_after['checkin_message'] = 'check-in by login'
                     return True, info_before, info_after
-                if _login_event_is_today(effective_login_at):
-                    print(f'[INFO] {account_name}: 今日已登录并签到过（last_login_time={effective_login_at} 落在今天）')
+                if login_checked_in and _login_event_is_today(effective_login_at):
+                    # 登录响应自报 checked_in=true 且落在今天：今天确实签过了，额度不会再发
+                    print(f'[INFO] {account_name}: 今日已签到（checked_in=true, '
+                          f'last_login_time={effective_login_at}），额度不重复发放')
                     info_after['checkin_status'] = 'already_checked_in'
-                    info_after['checkin_message'] = 'already checked in today (login event today)'
+                    info_after['checkin_message'] = 'already checked in today'
                     return True, info_before, info_after
+                if _login_event_is_today(effective_login_at):
+                    print(f'[WARN] {account_name}: 今日登录过但无签到证据'
+                          f'（last_login_time={effective_login_at}, checked_in={login_checked_in}），'
+                          f'记为存疑而非成功')
+                    info_after['checkin_status'] = 'already_checked_in_unverified'
+                    info_after['checkin_message'] = 'login event today but no quota evidence'
+                    return False, info_before, info_after
                 print(f'[FAILED] {account_name}: 今日未产生登录事件且余额未增加 → 视为未签到')
                 info_after['checkin_status'] = 'failed'
                 info_after['checkin_message'] = 'no login event today and balance unchanged'
@@ -761,16 +874,40 @@ async def _anyrouter_saved_session_checkin(account_name, provider_config):
                 picked[key] = profile[key]
         return picked
 
+    async def _safe_goto(page, url, attempts: int = 3):
+        """导航带重试：弱网或不稳定代理链路上单次 goto 超时不应直接判失败。"""
+        last = None
+        for attempt in range(1, attempts + 1):
+            try:
+                await page.goto(url, wait_until='domcontentloaded', timeout=settings.wait_timeout_ms)
+                return True
+            except Exception as e:
+                last = e
+                print(f'[WARN] {account_name}: 导航失败 {attempt}/{attempts} {url[:60]} '
+                      f'({str(e)[:60]})')
+                if attempt < attempts:
+                    await page.wait_for_timeout(3000 * attempt)
+        print(f'[FAILED] {account_name}: 导航 {attempts} 次均失败 {url[:60]} ({str(last)[:60]})')
+        return False
+
     async def _click_checkin(page, captured):
-        """Open /profile and click the real button, capturing the app's own API call."""
-        await page.goto(f'{provider_config.domain}/profile', wait_until='domcontentloaded', timeout=settings.wait_timeout_ms)
-        await page.wait_for_timeout(6000)
+        """Open /profile and click the real button, capturing the app's own API call.
+
+        必须等按钮真正渲染出来再点：React 页面在 WAF 挑战解除后才挂载签到组件，
+        固定 sleep 会在组件出现前就放弃（表现为「no button」而实际可签）。
+        """
+        if not await _safe_goto(page, f'{provider_config.domain}/profile'):
+            return None
         selector = ('button:has-text("Check in now"), button:has-text("Check-in now"), '
-                    'button:has-text("立即签到"), button:has-text("签到")')
+                    'button:has-text("立即签到")')
         btn = page.locator(selector)
-        try:
-            await btn.first.wait_for(state='visible', timeout=20000)
-        except Exception:
+        appeared = False
+        for _ in range(20):  # 最多等 40 秒
+            await page.wait_for_timeout(2000)
+            if await btn.count():
+                appeared = True
+                break
+        if not appeared:
             return None
         await btn.first.click()
         for _ in range(12):
@@ -784,46 +921,56 @@ async def _anyrouter_saved_session_checkin(account_name, provider_config):
         captured.clear()
         _pending.clear()
         page.on('response', _save_profile_from_response)
-        # 先看今天是否已签：已签时按钮是「已签到」，点击不会发请求，不能当失败
-        pre_state = await page.evaluate("""async () => {
-            try {
-                const r = await fetch('/api/user/checkin?month=' + new Date().toISOString().slice(0,7), {credentials:'include'});
-                const j = await r.json();
-                return j.success ? (j.data.stats || {}) : null;
-            } catch { return null; }
-        }""")
+
+        # 先看今天是否已签：已签时按钮是「已签到」，点击不会发请求，不能当失败。
+        # 必须读页面自己发出的 /api/user/checkin 响应——自己 fetch 会被判 401
+        # AUTH_UNAUTHORIZED（新版鉴权是内存 JWT，只有前端 axios 拦截器会加 Authorization）。
+        checkin_states = []
+
+        async def _save_checkin_state(response):
+            if '/api/user/checkin' in response.url and response.status == 200:
+                try:
+                    payload = await response.json()
+                except Exception:
+                    return
+                stats = (payload.get('data') or {}).get('stats') or {}
+                if stats:
+                    checkin_states.append(stats)
+
+        page.on('response', _save_checkin_state)
+        month = time.strftime('%Y-%m')
+        if not await _safe_goto(page, f'{provider_config.domain}/profile?month={month}'):
+            return False, {'success': False, 'checkin_status': 'failed', 'error': 'navigation failed'}
+        for _ in range(10):
+            await page.wait_for_timeout(1500)
+            if checkin_states:
+                break
+        pre_state = checkin_states[-1] if checkin_states else None
+        # 点击前的额度基线：签到成功与否只看总额（余额+已用）是否真的增加
+        info_before = _profile_to_info(await _anyrouter_fetch_balance(page))
         if isinstance(pre_state, dict) and pre_state.get('checked_in_today'):
             info = _profile_to_info(await _anyrouter_fetch_balance(page))
             info.update(success=True, checkin_status='already_checked_in',
                         checkin_message='already checked in today')
-            print(f'[INFO] {account_name}: already checked in today')
+            print(f'[INFO] {account_name}: already checked in today'
+                  f'（checked_in_today=true, quota_awarded={pre_state.get("records") or "-"}）')
             return True, info
         result = await _click_checkin(page, captured)
         body = (result or {}).get('body') or {}
         message = str(body.get('message', '') or '')
-        success = bool(result and result.get('status') == 200 and body.get('success') is True)
-        if not success and 'already' in message.lower():
-            success = True
-        if not success:
-            # 已经签过：查状态确认，避免把「今日已签到」当失败
-            status = await page.evaluate("""async () => {
-                try {
-                    const r = await fetch('/api/user/checkin?month=' + new Date().toISOString().slice(0,7), {credentials:'include'});
-                    const j = await r.json();
-                    return j.success ? (j.data.stats || {}) : null;
-                } catch { return null; }
-            }""")
-            if isinstance(status, dict) and status.get('checked_in_today'):
-                success = True
-                message = message or 'already checked in today'
+        api_ok = bool(result and result.get('status') == 200 and body.get('success') is True)
+        if not api_ok and 'already' in message.lower():
+            api_ok = True
         info = _profile_to_info(await _anyrouter_fetch_balance(page))
         if isinstance(body.get('data'), dict) and body['data'].get('quota_awarded'):
             info['quota_awarded'] = round(body['data']['quota_awarded'] / 500000, 4)
-        info.update(success=success, checkin_status='success' if success else 'failed',
-                    checkin_message=message or ('checked in via UI button' if success
-                                                else 'check-in click did not return success'))
-        print(f'[INFO] {account_name}: {info["checkin_message"]}')
-        return success, info
+        already_today = bool(isinstance(pre_state, dict) and pre_state.get('checked_in_today'))
+        if not already_today and checkin_states and isinstance(checkin_states[-1], dict):
+            # 点击后页面又拉了一次签到状态：checked_in_today 变 true 也是「今天已签」的硬证据
+            already_today = bool(checkin_states[-1].get('checked_in_today'))
+        return _anyrouter_settle(account_name, info_before, info, api_ok, message,
+                                 claimed='checked in via UI button',
+                                 already_today=already_today)
 
     async def _do_login_and_checkin(context, page):
         captured = []
@@ -841,7 +988,8 @@ async def _anyrouter_saved_session_checkin(account_name, provider_config):
 
         page.on('response', on_response)
 
-        await page.goto(provider_config.domain, wait_until='domcontentloaded', timeout=settings.wait_timeout_ms)
+        if not await _safe_goto(page, provider_config.domain):
+            return False, {'success': False, 'checkin_status': 'failed', 'error': 'navigation failed'}
         # Wait until the WAF JS challenge actually resolves for this origin
         waf_ok = False
         for _ in range(10):
@@ -866,7 +1014,8 @@ async def _anyrouter_saved_session_checkin(account_name, provider_config):
             return False, {'success': False, 'checkin_status': 'deferred', 'error': reason}
 
         # 已登录就直接点击签到，绝不清会话（清掉会把用户刚登的会话作废）
-        await page.goto(f'{provider_config.domain}/dashboard', wait_until='domcontentloaded', timeout=settings.wait_timeout_ms)
+        if not await _safe_goto(page, f'{provider_config.domain}/dashboard'):
+            return False, {'success': False, 'checkin_status': 'failed', 'error': 'navigation failed'}
         await page.wait_for_timeout(5000)
         if '/sign-in' not in page.url:
             print(f'[INFO] {account_name}: 浏览器已登录，直接点击签到')
@@ -879,7 +1028,8 @@ async def _anyrouter_saved_session_checkin(account_name, provider_config):
             except Exception:
                 pass
 
-        await page.goto(f'{provider_config.domain}/sign-in', wait_until='domcontentloaded', timeout=settings.wait_timeout_ms)
+        if not await _safe_goto(page, f'{provider_config.domain}/sign-in'):
+            return False, {'success': False, 'checkin_status': 'failed', 'error': 'navigation failed'}
         await page.wait_for_timeout(5000)
 
         if 'dashboard' not in page.url:
@@ -917,7 +1067,8 @@ async def _anyrouter_saved_session_checkin(account_name, provider_config):
 
         # Already checked in today? Detect via the app's own GET response
         captured.clear()
-        await page.goto(f'{provider_config.domain}/profile', wait_until='domcontentloaded', timeout=settings.wait_timeout_ms)
+        if not await _safe_goto(page, f'{provider_config.domain}/profile'):
+            return False, {'success': False, 'checkin_status': 'failed', 'error': 'navigation failed'}
         await page.wait_for_timeout(6000)
         status_call = next((c for c in captured if c['method'] == 'GET'), None)
         pre_checked = False
@@ -934,22 +1085,20 @@ async def _anyrouter_saved_session_checkin(account_name, provider_config):
         result = await _click_checkin(page, captured)
         body = (result or {}).get('body') or {}
         message = str(body.get('message', '') or '')
-        success = bool(result and result.get('status') == 200 and body.get('success') is True)
-        if not success and body.get('success') is False and body.get('code') == 'CHECKIN_ALREADY_DONE':
-            success = True
-        if not success and 'already' in message.lower():
-            success = True
+        api_ok = bool(result and result.get('status') == 200 and body.get('success') is True)
+        if not api_ok and body.get('success') is False and body.get('code') == 'CHECKIN_ALREADY_DONE':
+            api_ok = True
+        if not api_ok and 'already' in message.lower():
+            api_ok = True
         quota_awarded = None
         if isinstance(body.get('data'), dict):
             quota_awarded = body['data'].get('quota_awarded')
         info = _profile_to_info(await _anyrouter_fetch_balance(page))
         if quota_awarded:
             info['quota_awarded'] = round(quota_awarded / 500000, 4)
-        info.update(success=success, checkin_status='success' if success else 'failed',
-                    checkin_message=message or ('checked in via UI button' if success
-                                                else 'check-in button click did not return success'))
-        print(f'[INFO] {account_name}: {info["checkin_message"]}')
-        return success, info
+        return _anyrouter_settle(account_name, info_before, info, api_ok, message,
+                                 claimed='checked in via UI button',
+                                 already_today=pre_checked)
 
     # 该账号的交互 VNC 浏览器若已开着（用户可能刚登录），直接接管它，避免另起实例读不到登录态
     cdp_port = _anyrouter_cdp_port(orig_name)

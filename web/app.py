@@ -108,7 +108,7 @@ async def dashboard(request: Request):
             acc['last_status'] = ts
     enabled_accounts = [acc for acc in accounts if acc.get('enabled')]
     success_count = sum(1 for acc in enabled_accounts if acc.get('last_status') in {'success', 'already_checked_in'})
-    failed_count = sum(1 for acc in enabled_accounts if acc.get('last_status') == 'failed')
+    failed_count = sum(1 for acc in enabled_accounts if acc.get('last_status') in {'failed', 'already_checked_in_unverified'})
     deferred_count = sum(1 for acc in enabled_accounts if acc.get('last_status') == 'deferred')
     total_balance = round(
         sum(acc.get('last_balance') or 0 for acc in accounts if acc.get('last_balance') is not None), 2

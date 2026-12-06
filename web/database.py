@@ -158,8 +158,8 @@ async def get_today_status_map() -> dict[int, str]:
         status = r['status']
         if status in ('success', 'already_checked_in'):
             result[aid] = status  # 成功优先
-        elif aid not in result:
-            result[aid] = status
+        elif aid not in result or result[aid] not in ('success', 'already_checked_in'):
+            result[aid] = status  # 失败/存疑状态以最后一条为准
     return result
 
 
