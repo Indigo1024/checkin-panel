@@ -382,6 +382,22 @@ def _login_event_is_fresh(login_at: int | None, window_seconds: int = 900) -> bo
         return False
 
 
+# 本轮登录是否被站点限流（429）。用于区分「限流」和「真的掉线」：
+# 限流时旧快照必然也失效，接上去只会读出 401，把限流伪装成掉线。
+_LOGIN_RATE_LIMITED_AT: float = 0.0
+
+
+def mark_login_rate_limited() -> None:
+    """记录本轮登录遇到 429 限流（供 _do_login_and_checkin 判断是否值得回退快照）。"""
+    global _LOGIN_RATE_LIMITED_AT
+    _LOGIN_RATE_LIMITED_AT = time.time()
+
+
+def _last_login_rate_limited(window_seconds: int = 300) -> bool:
+    """最近 window 秒内是否发生过登录限流。"""
+    return bool(_LOGIN_RATE_LIMITED_AT) and (time.time() - _LOGIN_RATE_LIMITED_AT) <= window_seconds
+
+
 def _login_event_is_today(login_at: int | None) -> bool:
     """last_login_time 是否落在今天（本地日期）。用于认定「今天确实签过了」。"""
     if not login_at:
@@ -501,26 +517,35 @@ def _profile_to_info(profile: dict) -> dict:
 
 
 def get_user_info(client, headers, user_info_url: str):
-    """读取用户信息：直连与代理交替尝试，谁通用谁。
+    """读取用户信息：**优先直连**，代理只做兜底。
 
-    实测两条链路各有不稳定场景：
-      - 直连 /api/user/self：响应快但偶发返回空 body 或 WAF 挑战页
-      - 经代理访问：可能返回 aliyun_waf 挑战页，或出现 TLS 握手超时
-    旧实现只走单链路且遇异常直接返回失败，现在两端交替互补，任一方成功即返回。
+    2026-12-06 实测结论（直接决定了这里的顺序）：
+      - 阿里云 WAF 现在对 `agentrouter.org/api/user/self` 下发了**滑块人机验证**
+        （返回 16KB 的 Access Verification 页，需真人拖动才能过），
+        **只要走代理就必被拦**，无论换哪种请求头组合都一样。
+      - 同一份 cookie 从服务器**直连**取同一接口，稳定返回 200 JSON。
+    旧实现是「直连与代理交替」，代理那几轮既拿不到数据、又拖慢每个账号几十秒，
+    最后还把余额标成未知。所以这里改成直连优先、连试多轮，代理仅在直连彻底失败时兜底。
     """
-    MAX_ROUNDS = 4
-    last_error = 'unknown'
+    DIRECT_ROUNDS = 3
 
-    for round_no in range(1, MAX_ROUNDS + 1):
+    last_error = 'unknown'
+    for round_no in range(1, DIRECT_ROUNDS + 1):
         direct = _direct_user_info(user_info_url, headers, dict(client.cookies), attempts=1)
         if direct:
             return direct
+        if round_no < DIRECT_ROUNDS:
+            time.sleep(min(1.2 * round_no, 4))
 
+    # 直连都不通才走代理：这条链路对 /api/user/self 基本必被 WAF 滑块拦下，只当兜底
+    PROXY_ROUNDS = 3
+    direct_note = last_error
+    for round_no in range(1, PROXY_ROUNDS + 1):
         try:
             response = client.get(user_info_url, headers=headers, timeout=30)
         except Exception as e:
             last_error = f'Failed: {str(e)[:80]}'
-            print(f'[WARN] user info proxy error (round {round_no}/{MAX_ROUNDS}): {str(e)[:70]}')
+            print(f'[WARN] user info proxy error (round {round_no}/{PROXY_ROUNDS}): {str(e)[:70]}')
             time.sleep(min(1.5 * round_no, 5))
             continue
 
@@ -529,7 +554,6 @@ def get_user_info(client, headers, user_info_url: str):
                 data = response.json()
             except ValueError:
                 last_error = f'Failed: non-JSON 200 response {response.text[:50]!r}'
-                print(f'[WARN] user info non-JSON 200 (round {round_no}/{MAX_ROUNDS})')
                 time.sleep(1.2)
                 continue
             if data.get('success'):
@@ -537,7 +561,7 @@ def get_user_info(client, headers, user_info_url: str):
             return {'success': False, 'error': 'API returned success=false'}
         if is_waf_challenge_response(response.text):
             last_error = 'WAF challenge'
-            print(f'[WARN] user info WAF 挑战页 (round {round_no}/{MAX_ROUNDS})')
+            print(f'[WARN] user info WAF 挑战页 (proxy round {round_no}/{PROXY_ROUNDS})')
             time.sleep(min(1.5 * round_no, 5))
             continue
         last_error = f'HTTP {response.status_code}'
@@ -545,7 +569,8 @@ def get_user_info(client, headers, user_info_url: str):
             time.sleep(min(1.5 * round_no, 5))
             continue
         return {'success': False, 'error': last_error}
-    print(f'[WARN] user info 直连/代理各 {MAX_ROUNDS} 轮均失败: {last_error}')
+
+    print(f'[WARN] user info 直连 {DIRECT_ROUNDS} 轮（{direct_note}）与代理 {PROXY_ROUNDS} 轮均失败: {last_error}')
     return {'success': False, 'error': last_error}
 
 
@@ -1221,6 +1246,16 @@ async def check_in_account(
             # 登录失败不等于今天一定签不到：站点自身 session 可能仍然有效（今天早些时候
             # 已经登录签到过），只是第三方（GitHub/LinuxDO）会话过期了。清态前的快照就是
             # 用来救这一种情况的——用它继续读用户信息、确认今日签到状态，别白白判失败。
+            #
+            # 但若登录失败是**站点限流**导致（OAuth 参数 429），快照这条路必然走不通：
+            # 快照里的旧 session 早被站点或 WAF 判失效，接上去只会读出 401，
+            # 把「限流」伪装成「账号掉线」，误导人以为要开 VNC 重登。
+            # 这种情况直接标 deferred，交给 12:00 / 20:00 的补跑，限流窗口过去自然就成。
+            if _last_login_rate_limited():
+                print(f'[DEFER] {account_name}: OAuth 参数被站点限流 429，本轮跳过'
+                      f'（不是掉线，交给补跑重试）')
+                return False, {'checkin_status': 'deferred', 'ratelimit_retry': True,
+                               'checkin_message': 'OAuth state 429 rate limited'}
             print(f'[WARN] {account_name}: Browser login failed → 尝试用登录前保存的站点会话兜底')
             snapshot_cookies = await _restore_snapshot_cookies(account_name, provider_config)
             if snapshot_cookies:

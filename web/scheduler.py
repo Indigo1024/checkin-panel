@@ -77,6 +77,9 @@ def _normalize_status(success: bool, message: str | None,
         return 'success', True
     if _is_already_checked_in_message(message):
         return 'already_checked_in', True
+    # 限流（含 429）不是账号问题，归 deferred 交给补跑，别记成当天真实失败
+    if _is_rate_limited(message or ''):
+        return 'deferred', False
     return 'failed', False
 
 
@@ -336,11 +339,18 @@ def _retry_round_limit() -> int:
 
 
 def _is_rate_limited(message: str) -> bool:
-    """WAF 限流（ESA http_ratelimit）不是账号问题：当场重试无用，留到下一次补跑。"""
+    """限流/网络类失败不是账号问题：当场重试无用，留到下一次补跑。
+
+    2026-12-07 补充关键一条：站点 `/api/oauth/state` 会返回 **HTTP 429**，
+    旧清单里没有 429，于是限流被算成「当天真实失败」，既不补跑又看着像掉线。
+    现象链：429 → OAuth URL 构不出 → 回退旧快照 → 快照已失效 → 最终报成 HTTP 401。
+    """
     low = (message or '').lower()
     return ('http_ratelimit' in low or 'denied by' in low or 'timeout' in low
             or 'net::err' in low or 'sign-in page not ready' in low
-            or 'waf challenge not cleared' in low or 'linuxdo sign-in button not found' in low)
+            or 'waf challenge not cleared' in low or 'linuxdo sign-in button not found' in low
+            or '429' in low or 'too many requests' in low or '限流' in low
+            or 'rate limited' in low)
 
 
 async def _run_accounts(accounts: list[dict], triggered_by: str) -> tuple[int, int, list[dict]]:

@@ -869,9 +869,13 @@ async def build_github_oauth_authorize_url(page: 'Page', provider_config, accoun
                         clientId = sd.github_client_id || '';
                     }
                     if (!clientId) return null;
-                    const data = await readJson('/api/oauth/state?mode=login');
-                    if (!data || !data.success || !data.data) return null;
-                    return { clientId, state: data.data };
+                    const r = await fetch('/api/oauth/state?mode=login', {cache: 'no-store', credentials: 'include'});
+                    const t = await r.text();
+                    if (!t) return {clientId, state: '', stateStatus: r.status};
+                    let data = null;
+                    try { data = JSON.parse(t); } catch (e) {}
+                    if (!data || !data.success || !data.data) return {clientId, state: '', stateStatus: r.status};
+                    return { clientId, state: data.data, stateStatus: r.status };
                 }"""
             )
         except Exception as exc:
@@ -880,8 +884,15 @@ async def build_github_oauth_authorize_url(page: 'Page', provider_config, accoun
         if isinstance(oauth_data, dict) and oauth_data.get('clientId') and oauth_data.get('state'):
             break
         if attempt < 5:
-            print(f'[WARN] {account_name}: GitHub OAuth 参数未就绪（{attempt}/5），{attempt * 2}s 后重试')
-            await page.wait_for_timeout(2000 * attempt)
+            if isinstance(oauth_data, dict) and oauth_data.get('stateStatus') == 429:
+                _note_rate_limit()
+                delay = min(15 * attempt, 60)
+                print(f'[WARN] {account_name}: GitHub OAuth 参数被限流 429（{attempt}/5），'
+                      f'{delay}s 后重试（站点限流，不是掉线）')
+            else:
+                delay = 2 * attempt
+                print(f'[WARN] {account_name}: GitHub OAuth 参数未就绪（{attempt}/5），{delay}s 后重试')
+            await page.wait_for_timeout(delay * 1000)
 
     if not oauth_data or not oauth_data.get('clientId') or not oauth_data.get('state'):
         return None
@@ -1102,47 +1113,79 @@ async def _finish_with_existing_session(context: 'BrowserContext', page: 'Page',
 async def build_linuxdo_oauth_authorize_url(page: 'Page', provider_config, account_name: str) -> str | None:
     """构造 Linux.do（connect.linux.do）OAuth 授权 URL：client_id 取自 /api/status。
 
-    /api/status 与 /api/oauth/state 在 WAF 边缘节点偶发返回空 body，
-    直接 `.json()` 会抛 SyntaxError: Unexpected end of JSON input，导致账号被判失败。
-    这里改为读取文本后解析并重试，空包或挑战页最多重试 5 轮。
+    `/api/oauth/state` 有两种失败形态，必须分开对待：
+      - 空 body / 挑战页：WAF 边缘节点抖动，短重试即可；
+      - **HTTP 429 Too Many Requests**：站点限流。这时一口气重试 5 轮毫无意义
+        （2026-12-07 实测：08:00 一小时内跑 27 个号就把额度打满，之后每个号都在这里
+        构不出 URL → 回退旧快照 → 快照也过期 → 最终报成难懂的 HTTP 401）。
+        所以 429 要退避更久，并明确告知原因。
     """
     data = None
+    reason = ''
     for attempt in range(1, 6):
         try:
-            data = await page.evaluate(
+            result = await page.evaluate(
                 """async () => {
                     const readJson = async (url) => {
                         const r = await fetch(url, { credentials: 'include' });
                         const t = await r.text();
-                        if (!t) return null;
-                        try { const j = JSON.parse(t); return j.data !== undefined ? j.data : j; }
-                        catch { return null; }
+                        if (!t) return {status: r.status, data: null};
+                        try { const j = JSON.parse(t); return {status: r.status, data: j.data !== undefined ? j.data : j}; }
+                        catch { return {status: r.status, data: null}; }
                     };
                     const status = await readJson('/api/status');
                     const state = await readJson('/api/oauth/state');
                     return {
-                        clientId: (status && status.linuxdo_client_id) || '',
-                        state: typeof state === 'string' ? state : ((state && state.state) || ''),
+                        clientId: (status.data && status.data.linuxdo_client_id) || '',
+                        state: typeof state.data === 'string' ? state.data
+                               : ((state.data && state.data.state) || ''),
+                        stateStatus: state.status,
                     };
                 }"""
             )
+            data = result
+            reason = f'state HTTP {result.get("stateStatus")}' if result else 'no result'
         except Exception as exc:
             print(f'[WARN] {account_name}: cannot build LinuxDO OAuth URL: {exc}')
             data = None
+            reason = f'exception {str(exc)[:60]}'
         if isinstance(data, dict) and data.get('clientId') and data.get('state'):
-            break
+            return _linuxdo_authorize_url(data)
+
+        rate_limited = isinstance(data, dict) and data.get('stateStatus') == 429
+        if rate_limited:
+            _note_rate_limit()
         if attempt < 5:
-            print(f'[WARN] {account_name}: LinuxDO OAuth 参数未就绪（{attempt}/5），{attempt * 2}s 后重试')
-            await page.wait_for_timeout(2000 * attempt)
-    if not isinstance(data, dict) or not data.get('clientId') or not data.get('state'):
-        print(f'[WARN] {account_name}: LinuxDO OAuth params missing: {str(data)[:120]}')
-        return None
+            if rate_limited:
+                delay = min(15 * attempt, 60)
+                print(f'[WARN] {account_name}: LinuxDO OAuth 参数被限流 429（{attempt}/5），'
+                      f'{delay}s 后重试（站点限流，不是掉线）')
+            else:
+                delay = 2 * attempt
+                print(f'[WARN] {account_name}: LinuxDO OAuth 参数未就绪（{attempt}/5，{reason}），{delay}s 后重试')
+            await page.wait_for_timeout(delay * 1000)
+    print(f'[WARN] {account_name}: LinuxDO OAuth params missing: {str(data)[:120]}')
+    return None
+
+
+def _linuxdo_authorize_url(data: dict) -> str:
+    """按 LinuxDO 授权页要求拼装 authorize URL。"""
     from urllib.parse import quote
 
     return (
         'https://connect.linux.do/oauth2/authorize'
         f'?response_type=code&client_id={quote(data["clientId"])}&state={quote(data["state"])}'
     )
+
+
+def _note_rate_limit() -> None:
+    """把「本轮登录撞上限流」记到 checkin 模块，供是否回退旧快照的判断使用。"""
+    try:
+        from checkin import mark_login_rate_limited
+
+        mark_login_rate_limited()
+    except Exception:  # nosec B110
+        pass
 
 
 async def get_session_cookie_value(page: 'Page', *, cookie_url: str | None = None) -> str | None:
@@ -1414,6 +1457,13 @@ async def perform_github_oauth_login(
                     pass
             await asyncio.sleep(2)
 
+    # 页内 fetch 全失败（阿里云 WAF 已升级成滑块人机验证，浏览器内无论怎么重试都过不去）
+    # → 用同一份 cookie 从服务器直连该接口，实测直连可正常返回 JSON。
+    if not user_profile:
+        user_profile = await fetch_user_info_direct(
+            context, provider_config, account_name, timeout_ms
+        )
+
     # 最终兜底：SPA 登录回调写入的 localStorage.user（含 id/checked_in/quota）
     # 阿里云 WAF 只对 /api/user/self 有 JS 挑战规则，登录回调数据不受影响。
     # 必须在 /console 导航之前读：WAF 挑战页会清掉 SPA 写入的 localStorage。
@@ -1489,6 +1539,78 @@ async def probe_user_info_in_page(page: 'Page', provider_config, account_name: s
         debug_print(f'[INFO] {account_name}: probe user info returned: {str(result)[:200]}')
     except Exception as exc:
         debug_print(f'[INFO] {account_name}: probe failed: {exc}')
+    return None
+
+
+async def fetch_user_info_direct(
+    context, provider_config, account_name: str, timeout_ms: int = 30_000
+) -> dict | None:
+    """直连读 /api/user/self，绕开被 WAF 滑块拦死的浏览器/代理链路。
+
+    2026-12-06 实测：阿里云 WAF 对该接口下发了滑块人机验证，
+    浏览器内 fetch 与走代理都只会拿到 16KB 的 Access Verification 页；
+    但用同一份 cookie 从服务器直连（httpx，不走 proxy）稳定返回 200 JSON。
+    这里把浏览器 context 里的 cookie 拿出来直连一次，作为最后一道兜底。
+    """
+    try:
+        import httpx
+
+        cookies = await context.cookies()
+        jar = {c['name']: c['value'] for c in cookies
+               if c.get('name') and c.get('value')}
+        if not jar:
+            return None
+
+        api_user = ''
+        try:
+            ls_user = await page_eval_ls_user(context)
+            if isinstance(ls_user, dict) and ls_user.get('id') is not None:
+                api_user = str(ls_user['id'])
+        except Exception:  # nosec B110
+            api_user = ''
+
+        url = f'{provider_config.domain}{provider_config.user_info_path}'
+        headers = {
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+                          '(KHTML, like Gecko) Chrome/138.0.0.0 Safari/537.36',
+            'Accept': 'application/json, text/plain, */*',
+            'Accept-Language': 'zh-CN,zh;q=0.9,en;q=0.8',
+            'Referer': f'{provider_config.domain}/console/personal',
+            'Origin': provider_config.domain,
+        }
+        if api_user:
+            headers[provider_config.api_user_key] = api_user
+
+        with httpx.Client(http2=True, timeout=timeout_ms / 1000,
+                          follow_redirects=True, cookies=jar) as direct:
+            resp = direct.get(url, headers=headers)
+        if resp.status_code != 200 or resp.text.lstrip()[:1] != '{':
+            print(f'[WARN] {account_name}: 直连兜底未取到 JSON '
+                  f'(status={resp.status_code}, len={len(resp.text)})')
+            return None
+        payload = resp.json()
+        profile = _extract_user_profile(payload)
+        if profile:
+            quit_ = profile.get('quota')
+            print(f'[INFO] {account_name}: 直连兜底取得用户信息 '
+                  f'(quota={quit_}, used={profile.get("used_quota")})')
+        return profile
+    except Exception as exc:
+        print(f'[WARN] {account_name}: 直连兜底失败: {str(exc)[:80]}')
+        return None
+
+
+async def page_eval_ls_user(context) -> dict | None:
+    """从 context 的任一页面读 localStorage.user（用于拿 New-Api-User 头）。"""
+    for pg in context.pages:
+        try:
+            data = await pg.evaluate(
+                "() => { try { return JSON.parse(localStorage.getItem('user') || 'null'); } catch (e) { return null; } }"
+            )
+            if isinstance(data, dict) and data.get('id') is not None:
+                return data
+        except Exception:  # nosec B110
+            continue
     return None
 
 

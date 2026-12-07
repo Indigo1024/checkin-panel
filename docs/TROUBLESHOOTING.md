@@ -32,6 +32,36 @@ AgentRouter 没有独立签到接口，每日额度在真实登录事件时发�
 - 保持串行调度，适当调大 `.env` 中的 `CHECKIN_ACCOUNT_GAP`，默认 `45` 秒，把未完成账号交给 `systemd` 补跑定时器分时段处理。
 - AgentRouter 建议通过 `CHECKIN_PROXY_URL` 走稳定代理；AnyRouter 默认优先直连，直连遇 `403` 时会自动切换代理重试。
 
+### 站点 429 限流导致的连锁失败
+
+`/api/oauth/state` 会返回 **HTTP 429 Too Many Requests**。这条链路极具迷惑性，务必识别清楚：
+
+```
+/api/oauth/state 返回 429（一小时内跑太多账号，额度打满）
+        ↓
+OAuth authorize URL 构不出来（缺 state）
+        ↓
+回退到「登录前保存的旧快照」继续签到
+        ↓
+旧快照里的 session 已被站点/WAF 判失效
+        ↓
+读出 HTTP 401  ← 表面症状，极易误判成「账号掉线要开 VNC 重登」
+```
+
+`v1.0.3` 起针对这条链做了三处修正：
+
+- 429 被纳入限流识别，状态归为 `deferred` 交给 12:00 与 20:00 的补跑，不再记成当天真实失败。
+- 登录阶段一旦撞上 429，**不再回退旧快照**，直接标 `deferred`。旧快照在限流期间必然失效，接上去只会产出一个骗人的 401。
+- OAuth 参数遇 429 使用更长退避，15s 起步、最长 60s；空包仍按 2s 起步，两种情形分开对待。
+
+判断是否为限流而非掉线：直接请求该接口看状态码。
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' "https://agentrouter.org/api/oauth/state?mode=login"
+```
+
+返回 `429` 就是限流，等窗口过去会自动恢复，不需要人工介入，更不要开 VNC 重登。
+
 ## 5. OAuth 账号疑似掉线怎么确认
 
 不要仅凭 Cookie 长度、WAF HTML 页或裸 `fetch` 返回 `401` 就判定掉线：
@@ -54,4 +84,17 @@ AgentRouter 没有独立签到接口，每日额度在真实登录事件时发�
 ## 8. `cli.py` 与 `systemd` 补跑常见坑
 
 - `cli.py run --account N` 的 `N` 是**启用账号按数据库 `id` 排序后的 1-based 序号**，不是 `accounts.id`。
+- 查这个序号别靠记忆或估算，直接查：
+
+  ```bash
+  docker exec -i checkin-panel python3 - <<'PY'
+  import sqlite3
+  c = sqlite3.connect('/app/data/checkin.db')
+  for i, (aid, nm) in enumerate(c.execute(
+          'select id,name from accounts where enabled=1 order by id'), 1):
+      print(i, aid, nm)
+  PY
+  ```
+
+  序号会因为「有账号被禁用」而整体前移，用旧的序号会跑到另一个账号上。
 - 宿主机 `systemd` 服务如果要覆盖单轮补跑上限，例如不限数量设为 `0`，必须在 `docker exec` 中加 `-e CHECKIN_RETRY_ROUND_LIMIT=0`，否则不会透传进容器。
