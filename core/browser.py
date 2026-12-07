@@ -849,7 +849,8 @@ async def confirm_github_oauth(page: 'Page', timeout_ms: int = 10_000) -> bool:
 async def build_github_oauth_authorize_url(page: 'Page', provider_config, account_name: str) -> str | None:
     """按前端流程构造 GitHub OAuth 授权 URL（localhost 风格 state），对边缘空包重试。"""
     oauth_data = None
-    for attempt in range(1, 6):
+    MAX_ATTEMPTS = 8
+    for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
             oauth_data = await page.evaluate(
                 """async () => {
@@ -883,13 +884,15 @@ async def build_github_oauth_authorize_url(page: 'Page', provider_config, accoun
             oauth_data = None
         if isinstance(oauth_data, dict) and oauth_data.get('clientId') and oauth_data.get('state'):
             break
-        if attempt < 5:
+        if attempt < MAX_ATTEMPTS:
             if isinstance(oauth_data, dict) and oauth_data.get('stateStatus') == 429:
                 _note_rate_limit()
-                delay = min(15 * attempt, 60)
-                print(f'[WARN] {account_name}: GitHub OAuth 参数被限流 429（{attempt}/5），'
-                      f'{delay}s 后重试（站点限流，不是掉线）')
+                delay = min(20 * attempt, 90)
+                print(f'[WARN] {account_name}: GitHub OAuth 参数被限流 429'
+                      f'（{attempt}/{MAX_ATTEMPTS}），{delay}s 后重试（站点限流，不是掉线）')
             else:
+                if attempt > 5:
+                    break
                 delay = 2 * attempt
                 print(f'[WARN] {account_name}: GitHub OAuth 参数未就绪（{attempt}/5），{delay}s 后重试')
             await page.wait_for_timeout(delay * 1000)
@@ -1122,7 +1125,10 @@ async def build_linuxdo_oauth_authorize_url(page: 'Page', provider_config, accou
     """
     data = None
     reason = ''
-    for attempt in range(1, 6):
+    # 429 的窗口实测超过 150 秒（15+30+45+60 四轮退避仍然 429），
+    # 所以限流分支要允许更长的总等待；非限流的空包仍只给 5 轮短重试。
+    MAX_ATTEMPTS = 8
+    for attempt in range(1, MAX_ATTEMPTS + 1):
         try:
             result = await page.evaluate(
                 """async () => {
@@ -1155,14 +1161,17 @@ async def build_linuxdo_oauth_authorize_url(page: 'Page', provider_config, accou
         rate_limited = isinstance(data, dict) and data.get('stateStatus') == 429
         if rate_limited:
             _note_rate_limit()
-        if attempt < 5:
+        if attempt < MAX_ATTEMPTS:
             if rate_limited:
-                delay = min(15 * attempt, 60)
-                print(f'[WARN] {account_name}: LinuxDO OAuth 参数被限流 429（{attempt}/5），'
-                      f'{delay}s 后重试（站点限流，不是掉线）')
+                delay = min(20 * attempt, 90)
+                print(f'[WARN] {account_name}: LinuxDO OAuth 参数被限流 429'
+                      f'（{attempt}/{MAX_ATTEMPTS}），{delay}s 后重试（站点限流，不是掉线）')
             else:
+                if attempt > 5:  # 非限流失败只给 5 轮，别把偶发空包拖成长时间空转
+                    break
                 delay = 2 * attempt
-                print(f'[WARN] {account_name}: LinuxDO OAuth 参数未就绪（{attempt}/5，{reason}），{delay}s 后重试')
+                print(f'[WARN] {account_name}: LinuxDO OAuth 参数未就绪'
+                      f'（{attempt}/5，{reason}），{delay}s 后重试')
             await page.wait_for_timeout(delay * 1000)
     print(f'[WARN] {account_name}: LinuxDO OAuth params missing: {str(data)[:120]}')
     return None

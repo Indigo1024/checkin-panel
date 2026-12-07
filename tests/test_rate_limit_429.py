@@ -54,12 +54,19 @@ def test_rate_limited_login_does_not_fall_back_to_snapshot():
 
 
 def test_oauth_429_uses_longer_backoff():
-    """OAuth 参数遇 429 的退避要明显长于空包的 2s×轮次。"""
+    """OAuth 参数遇 429 的退避要明显长于空包的 2s×轮次。
+
+    实测 429 窗口超过 150 秒（15+30+45+60 四轮退避后仍然 429），
+    因此限流分支的总等待要更长，且与空包失败分开：空包只给 5 轮。
+    """
     import core.browser as cb
 
     src = inspect.getsource(cb.build_linuxdo_oauth_authorize_url)
     assert '429' in src
-    assert 'min(15 * attempt, 60)' in src, '429 应使用更长的退避'
-    # GitHub 那条分支同样要认 429
+    assert 'min(20 * attempt, 90)' in src, '429 应使用更长的退避'
+    assert 'MAX_ATTEMPTS = 8' in src, '429 分支要允许比 5 轮更长的总等待'
+    # 非限流的空包失败不能跟着无限拖长
+    assert 'attempt > 5' in src
+
     gh = inspect.getsource(cb.build_github_oauth_authorize_url)
     assert 'stateStatus' in gh and '429' in gh

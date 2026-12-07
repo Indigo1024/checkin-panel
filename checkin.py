@@ -1254,8 +1254,11 @@ async def check_in_account(
             if _last_login_rate_limited():
                 print(f'[DEFER] {account_name}: OAuth 参数被站点限流 429，本轮跳过'
                       f'（不是掉线，交给补跑重试）')
+                # 注意：_do_login_and_checkin 的调用方一律按 (success, info) 两元组解包，
+                # 这里绝不能多返回一个值，否则会炸 "not enough values to unpack"。
                 return False, {'checkin_status': 'deferred', 'ratelimit_retry': True,
-                               'checkin_message': 'OAuth state 429 rate limited'}
+                               'checkin_message': 'OAuth state 429 rate limited',
+                               'success': False}
             print(f'[WARN] {account_name}: Browser login failed → 尝试用登录前保存的站点会话兜底')
             snapshot_cookies = await _restore_snapshot_cookies(account_name, provider_config)
             if snapshot_cookies:

@@ -22,6 +22,7 @@ from web.database import (
     cleanup_expired_waf_cookies,
     get_all_providers,
     get_cached_waf_cookies,
+    get_checkin_logs,
     get_enabled_accounts,
     get_setting,
     set_setting,
@@ -31,6 +32,10 @@ from web.database import (
 logger = logging.getLogger('checkin')
 _tz = ZoneInfo(os.environ.get('TZ', 'Asia/Shanghai'))
 scheduler = AsyncIOScheduler(timezone=_tz)
+
+# 自动触发来源：只有这些才启用「今日已成功则不重跑」的幂等跳过。
+# 手动点击（manual）、CLI 单号（cli）属于人工干预，要照常执行。
+_AUTO_TRIGGERS = frozenset({'schedule', 'retry', 'cron'})
 _checkin_lock = asyncio.Lock()
 
 # 跨进程文件锁：面板调度与 systemd 兜底/补跑是不同进程，asyncio.Lock 只在进程内
@@ -188,6 +193,22 @@ def _db_account_to_config(acc: dict) -> AccountConfig:
 
 async def _log_and_update(account_row: dict, status: str, message: str,
                           balance=None, used=None, triggered_by='manual') -> None:
+    # 失败不覆盖当天已有的成功状态：AgentRouter 每次重登都算「新一天」，
+    # 后续一次失败的复跑会把早上已成功的 last_status 盖成 failed，
+    # 面板上就变成「今天没签上」，还要人再去开 VNC —— 2026-12-07 踩过。
+    if status in ('failed', 'already_checked_in_unverified') and await _today_had_success(account_row):
+        logger.info(f'[KEEP] {account_row.get("name")}: 今日已成功过，'
+                    f'本次 {status} 只记日志、不覆盖成功状态')
+        try:
+            await add_checkin_log(
+                account_id=account_row['id'], account_name=account_row['name'],
+                provider=account_row['provider'], status=status, balance=None,
+                used_quota=None, message=message, triggered_by=triggered_by,
+            )
+        except Exception as e:
+            logger.warning(f'add_checkin_log failed: {e}')
+        return
+
     update_data = {'last_checkin': datetime.now().isoformat(), 'last_status': status}
     if balance is not None:
         update_data['last_balance'] = balance
@@ -273,9 +294,47 @@ async def run_checkin_single_locked(account_row: dict, triggered_by: str = 'manu
             os.close(lock_fd)
 
 
+async def _today_already_ok(account_row: dict) -> bool:
+    """当天（CST）是否已有成功/已签记录。
+
+    `already_checked_in_unverified` 不算——那是存疑，需要补跑复验。
+    """
+    try:
+        logs = await get_checkin_logs(limit=200)
+        account_id = account_row.get('id')
+        today = datetime.now(_tz).strftime('%Y-%m-%d')
+        for lg in logs:
+            if lg.get('account_id') != account_id:
+                continue
+            ts = str(lg.get('created_at') or '')
+            if ts.startswith(today) and lg.get('status') in ('success', 'already_checked_in'):
+                return True
+    except Exception as e:
+        logger.warning(f'读取签到日志失败，不启用幂等跳过: {e}')
+    return False
+
+
+async def _today_had_success(account_row: dict) -> bool:
+    """当天是否已经成功过（用于「失败不覆盖成功」保护，与触发来源无关）。"""
+    return await _today_already_ok(account_row)
+
+
 async def run_checkin_single(account_row: dict, triggered_by: str = 'manual') -> dict:
-    """单账号签到（复用核心 check_in_account 逻辑）。"""
+    """单账号签到（复用核心 check_in_account 逻辑）。
+
+    幂等保护只作用于**自动任务**（schedule / retry / cron），手动点击照常执行：
+    当天已经签到的号再重登只会 ① 重走 OAuth 打爆 `/api/oauth/state`（429）；
+    ② 失败时把早上已成功的 last_status 覆盖成 failed。
+    2026-12-07 实测：早上 08:00 成功的 4 个号，被上午的排查与补跑用失败结果盖掉了。
+    """
     from checkin import check_in_account
+
+    if triggered_by in _AUTO_TRIGGERS and await _today_already_ok(account_row):
+        name = account_row.get('name')
+        print(f'[SKIP] {name}: 今日已签到成功，自动任务不重跑'
+              f'（避免覆盖成功状态、空耗限流额度）')
+        return {'success': True, 'status': 'already_checked_in',
+                'message': 'already checked in today (skip re-run)'}
 
     built = await _build_app_config(account_row['provider'])
     if not built:
