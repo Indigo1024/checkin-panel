@@ -305,6 +305,51 @@ async def login_with_credentials(
         return None
 
 
+
+_CAPTURE_HOSTS = ('linux.do', 'connect.linux.do', 'agentrouter.org')
+
+
+async def _save_login_capture_from_context(context, account_name: str) -> None:
+    """把当前浏览器里的三域会话写进 login-captures/{name}-final.json。
+
+    关键点：connect.linux.do 的 auth.session-token 是自动续期的凭证（有效期约 2 个月），
+    但它只在浏览器 context 存活期间拿得到（关闭后 Chromium 不一定落进 profile 的
+    Cookies 库）。所以必须在 context.close() 之前抓一次。
+    缺任一域就跳过（不覆盖旧存档，避免存个残缺的）。
+    """
+    try:
+        cookies = await context.cookies()
+    except Exception as exc:  # nosec B110
+        print(f'[WARN] {account_name}: 导出登录存档失败: {str(exc)[:80]}')
+        return
+    keep = [c for c in cookies
+            if any(h in (c.get('domain') or '') for h in _CAPTURE_HOSTS)]
+    hosts = {}
+    for c in keep:
+        hosts.setdefault(c.get('domain') or '', set()).add(c['name'])
+
+    def _has(host: str, name: str) -> bool:
+        return any(name in ns for d, ns in hosts.items() if host in d)
+
+    if not (_has('linux.do', '_t') and _has('connect.linux.do', 'auth.session-token')):
+        print(f'[INFO] {account_name}: 存档跳过（缺 _t 或 connect 会话）')
+        return
+    try:
+        save_dir = Path(os.getenv('CHECKIN_STATE_DIR', '/app/data')) / 'login-captures'
+        save_dir.mkdir(parents=True, exist_ok=True)
+        # 用浏览器账号名（与读存档时的 orig_name 一致）命名，避免写成 display_name 的坑
+        from core.browser import resolve_browser_account_name
+        save_name = resolve_browser_account_name(account_name)
+        out = save_dir / f'{save_name}-final.json'
+        tmp = out.with_suffix('.json.tmp')
+        tmp.write_text(json.dumps({'cookies': keep, 'origins': []}, ensure_ascii=False),
+                       encoding='utf-8')
+        tmp.replace(out)
+        print(f'[INFO] {account_name}: 已刷新登录存档（{len(keep)} cookies，含 connect 会话）')
+    except Exception as exc:  # nosec B110
+        print(f'[WARN] {account_name}: 写登录存档失败: {str(exc)[:80]}')
+
+
 async def _github_oauth_login(
     account_name: str, provider_config, provider_name: str, *,
     force_relogin: bool = False, oauth_provider: str = 'github',
@@ -330,6 +375,10 @@ async def _github_oauth_login(
             context, page, provider_config, account_name, settings.wait_timeout_ms,
             oauth_provider=oauth_provider,
         )
+        if result and oauth_provider == 'linuxdo':
+            # 成功走过 OAuth 后 connect.linux.do 会话会被刷新，趁机写进存档，
+            # 以后 _t 过期时靠它自动续期（context 关掉后就拿不到 connect cookie 了）
+            await _save_login_capture_from_context(context, account_name)
         await context.close()
         return result
     except Exception as e:

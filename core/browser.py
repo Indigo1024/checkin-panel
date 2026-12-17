@@ -981,6 +981,96 @@ async def click_oauth_consent(page: 'Page', account_name: str, timeout_ms: int =
     return True
 
 
+async def _connect_session_valid(page: 'Page') -> bool:
+    """判断 connect.linux.do 的会话是否还认（auth.session-token 有效）。
+
+    Linux.do 拆成两个站点：
+      - linux.do（论坛）：登录态靠 `_t`，过期就会被弹回 /login
+      - connect.linux.do（OAuth 授权服务）：登录态靠它自己的 `auth.session-token`
+
+    实测（2026-12-17）：`_t` 失效时，只要 connect 的 `auth.session-token` 还在，
+    直接访问 `connect.linux.do/oauth2/authorize` 仍会渲染「允许」，点一下就完成
+    OAuth 回调——可以完全不经 linux.do 的登录页。这就是「免人工登录」的续期路径。
+    """
+    try:
+        await page.goto('https://connect.linux.do/', wait_until='domcontentloaded', timeout=60_000)
+        await page.wait_for_timeout(2500)
+        body = await page.evaluate(
+            "() => document.body ? document.body.innerText.slice(0, 400) : ''"
+        )
+    except Exception:  # nosec B110
+        return False
+    if not body:
+        return False
+    # Connect 首页已登录会显示用户信息与「授权日志」等入口；未登录呈现登录表单
+    if '登录' in body[:60] and '授权日志' not in body:
+        return False
+    return '授权' in body or 'Connect' in body
+
+
+async def retry_linuxdo_oauth_via_connect(page: 'Page', provider_config,
+                                          account_name: str, timeout_ms: int) -> bool:
+    """LinuxDO 授权被弹到 linux.do/login 时的自动续期兜底。
+
+    背景：linux.do 论坛会话（`_t`）过期后，原流程会停在
+    https://linux.do/login 并判「需要交互登录」。但 connect.linux.do 的
+    `auth.session-token` 往往仍然有效（有效期约 2 个月，且签到成功后不会被清）。
+    这时可以重新取一次 state、直接访问 connect 的 authorize 页、点「允许」，
+    绕过 linux.do 的登录页完成登录事件 → 仍能触发当日签到，无需人工 VNC。
+
+    返回 True 表示已回到 provider_config.domain（登录完成）。
+    """
+    try:
+        valid = await _connect_session_valid(page)
+    except Exception as exc:  # nosec B110
+        debug_print(f'[INFO] {account_name}: connect 会话探测失败: {exc}')
+        valid = False
+    if not valid:
+        print(f'[INFO] {account_name}: connect.linux.do 会话也已失效，无法自动续期')
+        return False
+
+    print(f'[INFO] {account_name}: linux.do 论坛会话过期，改用 connect.linux.do 会话自动续期')
+
+    # 重新取 state（state 与当前站点会话绑定，必须重取）
+    auth_url = await build_linuxdo_oauth_authorize_url(page, provider_config, account_name)
+    if not auth_url:
+        print(f'[WARN] {account_name}: connect 续期失败：取不到 LinuxDO OAuth state')
+        return False
+
+    try:
+        await page.goto(auth_url, wait_until='domcontentloaded', timeout=min(timeout_ms, 60_000))
+    except Exception as exc:  # nosec B110
+        print(f'[WARN] {account_name}: connect 续期跳转失败: {str(exc)[:80]}')
+        return False
+    await page.wait_for_timeout(2500)
+
+    if provider_config.domain in (page.url or ''):
+        return True
+
+    await pass_cloudflare_challenge(page, account_name, min(timeout_ms, CLOUDFLARE_CHALLENGE_TIMEOUT_MS))
+    if provider_config.domain in (page.url or ''):
+        return True
+    if 'connect.linux.do' not in (page.url or ''):
+        print(f'[WARN] {account_name}: connect 续期后仍不在授权页: {page.url[:90]}')
+        return False
+
+    if not await click_oauth_consent(page, account_name):
+        print(f'[WARN] {account_name}: connect 续期未找到「允许」按钮')
+        return False
+
+    loop = asyncio.get_event_loop()
+    deadline = loop.time() + min(timeout_ms, 60_000) / 1000
+    while loop.time() < deadline:
+        await asyncio.sleep(1)
+        if provider_config.domain in (page.url or ''):
+            print(f'[SUCCESS] {account_name}: connect 自动续期成功，已回到站点')
+            return True
+        await pass_cloudflare_challenge(page, account_name, 8_000)
+
+    print(f'[WARN] {account_name}: connect 续期后未回到站点回调: {page.url[:90]}')
+    return False
+
+
 async def complete_linuxdo_oauth_hop(page: 'Page', provider_config, account_name: str, timeout_ms: int) -> bool:
     """LinuxDO 授权跳转：过 Cloudflare → 点「允许」→ 等回到站点回调。"""
     await pass_cloudflare_challenge(page, account_name, min(timeout_ms, CLOUDFLARE_CHALLENGE_TIMEOUT_MS))
@@ -1221,6 +1311,48 @@ def _github_profile_requires_login(oauth_page) -> bool:
         and oauth_page.url.startswith(GITHUB_LOGIN_URL)
 
 
+
+def _github_user_session_expiry(cookies: list[dict]) -> float | None:
+    """取 github.com 的 user_session 过期时间戳（秒），取不到返回 None。"""
+    for c in cookies or []:
+        if c.get('name') == 'user_session' and 'github.com' in (c.get('domain') or ''):
+            exp = c.get('expires')
+            if exp and exp > 0:
+                return float(exp)
+    return None
+
+
+async def github_session_keepalive(page, account_name: str) -> None:
+    """访问 github.com 首页触发 user_session 滚动续期（14 天有效期）。
+
+    实测：签到流程只访问 /login/oauth/authorize，不会触发续期；首页访问才会。
+    续期只在 GitHub 服务端判定需要时发生（临近到期窗口），所以每天签到都来一次，
+    保证在 14 天窗口内一定能续上。
+    """
+    try:
+        context = page.context
+        before = _github_user_session_expiry(await context.cookies())
+        if before:
+            days = (before - time.time()) / 86400
+            print(f'[INFO] {account_name}: GitHub user_session 剩余 {days:.1f} 天')
+        try:
+            await page.goto('https://github.com/', wait_until='domcontentloaded',
+                            timeout=min(30_000, 30_000))
+            await asyncio.sleep(1.5)
+        except Exception as exc:  # nosec B110
+            print(f'[WARN] {account_name}: GitHub 首页访问失败（续期跳过）: {str(exc)[:80]}')
+            return
+        after = _github_user_session_expiry(await context.cookies())
+        if after and before and after > before + 60:
+            days2 = (after - time.time()) / 86400
+            print(f'[INFO] {account_name}: GitHub user_session 已续期 → 剩余 {days2:.1f} 天')
+        elif after:
+            days2 = (after - time.time()) / 86400
+            print(f'[INFO] {account_name}: GitHub user_session 未变化（剩余 {days2:.1f} 天）')
+    except Exception as exc:  # nosec B110
+        print(f'[WARN] {account_name}: GitHub 会话续期检查异常: {str(exc)[:80]}')
+
+
 async def perform_github_oauth_login(
     context, page: 'Page', provider_config, account_name: str, timeout_ms: int,
     *, oauth_provider: str = 'github',
@@ -1231,6 +1363,10 @@ async def perform_github_oauth_login(
     """
     provider_name = provider_config.name
     login_url = f'{provider_config.domain}{provider_config.login_path}'
+    if oauth_provider == 'github':
+        # GitHub 的 user_session 是 14 天持久会话、不滑动续期；只有访问 github.com 首页
+        # 才会在临近到期时重新签发。签到流程只走 OAuth 授权页，所以这里主动触发一次。
+        await github_session_keepalive(page, account_name)
     try:
         await navigate_login_page(
             page, login_url, timeout_ms, provider=provider_name, account_name=account_name
@@ -1353,8 +1489,15 @@ async def perform_github_oauth_login(
         if 'github.com' in page.url and await confirm_github_oauth(page, min(timeout_ms, 10_000)):
             print(f'[INFO] {account_name}: Confirmed GitHub authorization')
         if oauth_provider == 'linuxdo':
-            if not await complete_linuxdo_oauth_hop(page, provider_config, account_name, timeout_ms):
-                print(f'[FAILED] {account_name}: LinuxDO 需要交互登录（CF 未过或 Linux.do 会话过期）→ 用 VNC 重登该账号')
+            hop_ok = await complete_linuxdo_oauth_hop(page, provider_config, account_name, timeout_ms)
+            if not hop_ok:
+                # 论坛会话过期会被弹到 linux.do/login；但 connect.linux.do 的
+                # auth.session-token 常仍然有效，可直接重新走一次 authorize 免人工续期。
+                hop_ok = await retry_linuxdo_oauth_via_connect(
+                    page, provider_config, account_name, timeout_ms
+                )
+            if not hop_ok:
+                print(f'[FAILED] {account_name}: LinuxDO 需要交互登录（CF 未过或 Linux.do / connect 会话均已过期）→ 用 VNC 重登该账号')
                 await save_login_screenshot(page, provider_name, account_name, 'linuxdo-requires-login')
                 return None
             print(f'[INFO] {account_name}: LinuxDO 回调已到达，等待站点完成登录')
