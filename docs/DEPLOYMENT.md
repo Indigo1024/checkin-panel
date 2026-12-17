@@ -65,6 +65,18 @@ systemctl list-timers 'checkin-*'
 - 定时单元通过 `docker exec -e CHECKIN_RETRY_ROUND_LIMIT=0 checkin-panel python cli.py run --retry-only` 执行，与面板进程共享 `./data/.checkin-run.lock` 文件锁，不会并发冲突。
 - 当天已有 `success` 或 `already_checked_in` 记录的账号会自动跳过。
 
+再补一个会话看护定时器，定期检查签到是否连续失败并留告警（脚本在 `deploy/ops/`，模板见 `deploy/systemd/vnc-guard.*`）：
+
+```bash
+sudo mkdir -p /opt/checkin/ops
+sudo cp deploy/ops/vnc_guard.sh deploy/ops/session_watch.py deploy/ops/health.sh /opt/checkin/ops/
+sudo cp deploy/systemd/vnc-guard.* /etc/systemd/system/
+sudo systemctl daemon-reload
+sudo systemctl enable --now vnc-guard.timer
+```
+
+它每 5 分钟跑一次 `vnc_guard.sh`，其中会顺带跑 `session_watch.py`：某账号连续失败 ≥2 天就往 `/var/log/vnc-guard.log` 写一条 `SESSION-WATCH` 告警。
+
 ## 4. 可选：后端失败告警通知
 
 通知功能纯后端实现，**没有前端配置页面**。如需在某轮定时签到出现失败账号时接收通知，直接在 `.env` 中填入对应通道的变量，如 `TELEGRAM_BOT_TOKEN` 搭配 `TELEGRAM_CHAT_ID`、`FEISHU_WEBHOOK`、`BARK_KEY` 等，完整变量见 `.env.example`，再执行 `docker compose up -d` 即可生效。

@@ -58,6 +58,12 @@ sudo ./deploy/vnc/vnc-toggle.sh off account1
 
 > 同一份 Chromium Profile 目录不能被两个浏览器进程同时打开。忘记关闭 VNC 会导致定时签到因为 `SingletonLock` 冲突失败。
 
+### 登录后无需手工导出存档
+
+LinuxDO 账号每次成功走过 OAuth，程序都会在浏览器关闭前把三域会话（`linux.do`、`connect.linux.do`、`agentrouter.org`）自动写回 `data/login-captures/<profile>-final.json`，下次 `_t` 过期时靠里面的 `connect.linux.do` `auth.session-token` 自动续期。只要页面确认登录成功就够了，不必手工拷贝 Cookie。
+
+> 收尾顺序有小讲究：先确认浏览器里登录态正常 → 关闭 VNC → 再跑一次单号签到验证（见下文第 4 节）。VNC 浏览器开着时会独占 profile，签到容器读不到最新的 Cookie。
+
 ## 4. 验收单账号签到
 
 关闭 VNC 后，直接在面板点「手动签到」，或通过 CLI 验证：

@@ -22,6 +22,9 @@
 - OAuth 重登前先保存站点会话快照；若第三方会话失效则自动回滚快照兜底，避免误清原本可用的站点登录态。
 - 签到判定以客观凭据为准：仅在额度增加或本轮真实登录触发 `checked_in` 时计入成功，不再把「今天登录过」直接当成今日已签，避免被历史快照误导。
 - 针对 WAF 边缘节点偶发空响应或代理链路抖动，OAuth 构造参数读取支持空包重试，用户信息查询优先直连、代理仅作兜底。
+- **会话自动续期，减少人工重登**：
+  - **LinuxDO**：登录态分两套，`linux.do` 论坛靠 `_t`，OAuth 授权服务 `connect.linux.do` 靠 `auth.session-token`（有效期约 2 个月，签到成功后仍保留）。`_t` 过期被弹回登录页时，自动改用 `connect.linux.do` 会话直连 authorize 页点「允许」完成续期；每次成功 OAuth 后还会把三域会话写回 `login-captures/*-final.json` 存档，留作下次兜底。
+  - **GitHub**：`user_session` 是 14 天有效期且不随登录页滑动；实测访问 `github.com` 首页会在临近到期时重新签发。每次 GitHub 登录前先做一次 keepalive 访问并打印剩余天数，保证 14 天窗口内一定会续上。
 - **429 限流与应用层失败严格区分**：`/api/oauth/state` 返回 429 时，OAuth 参数会以 15s 到 60s 的退避重试，若仍不通则直接标 `deferred` 交给补跑，**不会回退到已失效的旧快照**。旧快照在限流期间接上去必然读出 `401`，会把限流伪装成账号掉线。
 
 ### 3. Web 面板与调度
@@ -111,7 +114,8 @@ docker compose exec checkin python cli.py test agentrouter
 ├── core/                   # 配置、浏览器自动化、代理、GitHub 会话导入、后端通知
 ├── web/                    # FastAPI 面板、SQLite 数据层、APScheduler 调度、前端模板
 ├── deploy/
-│   ├── systemd/            # 宿主机定时兜底与失败补跑单元
+│   ├── systemd/            # 宿主机定时兜底与失败补跑、会话看护单元
+│   ├── ops/                # 会话看护、连续失败告警与健康自检脚本
 │   ├── vnc/                # 按需启停的 noVNC + Chromium 首次登录模板
 │   └── backup/             # 基于 restic 的停机一致性备份脚本与定时器
 ├── tests/                  # 签到判定、状态探测与代理重试回归测试

@@ -71,6 +71,34 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://agentrouter.org/api/oauth/stat
 3. GitHub OAuth 账号可在面板「账号管理 → 导入会话」粘贴浏览器里 `github.com` 请求的 `Copy as cURL` 重新注入。
 4. LinuxDO OAuth 账号拉起临时 VNC，见 [VNC-LOGIN.md](VNC-LOGIN.md)，直接访问 `linux.do` 与 `connect.linux.do` 确认登录态，重登后务必关闭 VNC。
 
+### 会话自动续期没生效时怎么查
+
+两类 OAuth 会话都已经能在签到前自动续期，仍报「需要交互登录」时按下面两条查：
+
+**LinuxDO**
+
+- 档案 `data/login-captures/<profile>-final.json` 里应同时有 `linux.do` 的 `_t` 和 `connect.linux.do` 的 `auth.session-token`，每次成功 OAuth 后会自动写回：
+  ```bash
+  docker exec -i checkin-panel python3 - <<'PY'
+  import json
+  d = json.load(open('/app/data/login-captures/<profile>-final.json'))
+  print(sorted({c['domain'] for c in d['cookies']}))
+  PY
+  ```
+- 只要 `auth.session-token` 还在（约 2 个月有效），`_t` 过期也可能靠它自动续；两者都没了才需要拉 VNC 重登。
+- 文件名用 Profile 目录名（如 `agentrouter-linuxdo2`），不是面板显示名。写错成显示名（如 `agent2(linuxdo)`）会导致读不到存档。
+
+**GitHub**
+
+- 签到日志会打印 `GitHub user_session 剩余 N 天`；登录前会访问一次 `github.com` 首页触发续期，续上时打印 `已续期 → 剩余 14.0 天`。
+- 该续期只在临近到期窗口才触发，刚续完再访问不长是正常的，不必紧张。
+- 若出现「GitHub 会话已失效且无可用站点会话 → 需人工重登」，说明 `user_session` 已彻底过期（14 天内一次签到都没跑成功），此时需人工完成一次 GitHub 登录。
+
+### 连续失败告警看哪里
+
+- 落盘在 `/var/log/vnc-guard.log`，搜 `SESSION-WATCH`：某账号连续失败 ≥2 天会写一条「上游会话大概率已失效，需 VNC 重登」。
+- 该检查由 `vnc-guard.timer` 每 5 分钟跑一次，`health.sh` 的异常也会写进同一份日志。
+
 ## 6. 后端通知没有收到
 
 - 通知功能目前**仅支持后端 `.env` 配置，前端没有通知设置页面**。

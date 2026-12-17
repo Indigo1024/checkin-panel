@@ -1,0 +1,10 @@
+[Unit]
+Description=VNC session guard + session_watch alert (idempotent)
+After=docker.service xvfb-94.service
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash /opt/checkin/ops/vnc_guard.sh
+TimeoutStartSec=300
+StandardOutput=append:/var/log/vnc-guard.log
+StandardError=append:/var/log/vnc-guard.log

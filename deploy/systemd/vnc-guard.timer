@@ -1,0 +1,11 @@
+[Unit]
+Description=Run vnc_guard + session_watch every 5 minutes
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Unit=vnc-guard.service
+
+[Install]
+WantedBy=timers.target
