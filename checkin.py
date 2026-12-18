@@ -47,6 +47,8 @@ from core.browser import (
     perform_github_oauth_login,
     prepare_browser_page,
     reset_provider_auth_state,
+    retry_linuxdo_oauth_via_connect,
+    _connect_session_valid,
     save_login_screenshot,
     take_pending_screenshots,
     verify_browser_login,
@@ -1135,6 +1137,15 @@ async def _anyrouter_saved_session_checkin(account_name, provider_config):
                         break
             await page.wait_for_timeout(3000)
             if '/dashboard' not in page.url:
+                # linux.do 论坛会话（_t）过期会被弹回登录页；但 connect.linux.do 的
+                # auth.session-token 常仍有效，可直接重走 authorize 免人工续期。
+                print(f'[INFO] {account_name}: AnyRouter OAuth 未回站点（at {page.url[:80]}），'
+                      f'尝试用 connect.linux.do 会话自动续期')
+                hop_ok = await retry_linuxdo_oauth_via_connect(
+                    page, provider_config, account_name, settings.wait_timeout_ms)
+                if hop_ok:
+                    await page.wait_for_timeout(3000)
+            if '/dashboard' not in page.url:
                 print(f'[FAILED] {account_name}: OAuth did not reach dashboard (at {page.url})')
                 return False, {'success': False, 'checkin_status': 'failed',
                                'error': f'OAuth did not reach dashboard (at {page.url})'}
@@ -1231,7 +1242,48 @@ async def _anyrouter_saved_session_checkin(account_name, provider_config):
             info = {}
         return success, info or None, info or None
     finally:
+        try:
+            if context is not None:
+                await _save_anyrouter_capture(context, orig_name)
+        except Exception as exc:  # nosec B110
+            print(f'[WARN] {account_name}: 写 AnyRouter 登录存档失败: {str(exc)[:80]}')
         await context.close()
+
+
+async def _save_anyrouter_capture(context, save_name: str) -> None:
+    """把 AnyRouter 的三域会话（linux.do / connect.linux.do / anyrouter.top）写回存档。
+
+    与 AgentRouter 的 _save_login_capture_from_context 同一目的：connect 的
+    auth.session-token 是 _t 过期后的续期凭证，只在浏览器存活期间拿得到，
+    必须在 context.close() 之前抓。
+    """
+    try:
+        cookies = await context.cookies()
+    except Exception:  # nosec B110
+        return
+    keep = [c for c in cookies
+            if any(h in (c.get('domain') or '')
+                   for h in ('linux.do', 'connect.linux.do', 'anyrouter.top'))]
+    hosts = {}
+    for c in keep:
+        hosts.setdefault(c.get('domain') or '', set()).add(c['name'])
+
+    def _has(host: str, name: str) -> bool:
+        return any(name in ns for d, ns in hosts.items() if host in d)
+
+    if not _has('connect.linux.do', 'auth.session-token'):
+        return
+    try:
+        save_dir = Path(os.getenv('CHECKIN_STATE_DIR', '/app/data')) / 'login-captures'
+        save_dir.mkdir(parents=True, exist_ok=True)
+        out = save_dir / f'{save_name}-final.json'
+        tmp = out.with_suffix('.json.tmp')
+        tmp.write_text(json.dumps({'cookies': keep, 'origins': []}, ensure_ascii=False),
+                       encoding='utf-8')
+        tmp.replace(out)
+        print(f'[INFO] {save_name}: 已刷新 AnyRouter 登录存档（{len(keep)} cookies，含 connect 会话）')
+    except Exception as exc:  # nosec B110
+        print(f'[WARN] {save_name}: 写 AnyRouter 登录存档失败: {str(exc)[:80]}')
 
 
 async def check_in_account(

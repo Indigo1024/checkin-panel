@@ -77,7 +77,12 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://agentrouter.org/api/oauth/stat
 
 **LinuxDO**
 
-- 档案 `data/login-captures/<profile>-final.json` 里应同时有 `linux.do` 的 `_t` 和 `connect.linux.do` 的 `auth.session-token`，每次成功 OAuth 后会自动写回：
+- AgentRouter 与 AnyRouter 都适用这套自动续期：`_t` 过期被弹回登录页时，只要 `connect.linux.do` 的 `auth.session-token` 还在，就会自动重走 authorize 完成续期；每次成功 OAuth 后还会把三域会话写回存档。
+- AnyRouter 走独立登录路径（`_anyrouter_saved_session_checkin`），同样在 OAuth 失败分支接了 connect 续期，并在每次运行结束时刷新 `login-captures/<profile>-final.json`；日志里会看到 `已刷新 AnyRouter 登录存档（N cookies，含 connect 会话）`。
+- 探测 connect 会话时会先过 Cloudflare 挑战：被 CF 挡成空白页按「无法判定」处理并继续试 authorize，不会误报成会话失效。
+
+检查存档里的三域是否齐全：
+
   ```bash
   docker exec -i checkin-panel python3 - <<'PY'
   import json

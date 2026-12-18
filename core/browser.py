@@ -981,7 +981,7 @@ async def click_oauth_consent(page: 'Page', account_name: str, timeout_ms: int =
     return True
 
 
-async def _connect_session_valid(page: 'Page') -> bool:
+async def _connect_session_valid(page: 'Page', account_name: str = '') -> bool:
     """判断 connect.linux.do 的会话是否还认（auth.session-token 有效）。
 
     Linux.do 拆成两个站点：
@@ -998,10 +998,17 @@ async def _connect_session_valid(page: 'Page') -> bool:
         body = await page.evaluate(
             "() => document.body ? document.body.innerText.slice(0, 400) : ''"
         )
+        if not body or 'Just a moment' in body or 'Checking your browser' in body:
+            # Cloudflare 挑战把正文挡成空白时，先试过一下挑战再读，别误判成会话失效
+            await pass_cloudflare_challenge(page, account_name, 20_000)
+            await page.wait_for_timeout(2000)
+            body = await page.evaluate(
+                "() => document.body ? document.body.innerText.slice(0, 400) : ''"
+            )
     except Exception:  # nosec B110
-        return False
+        return True  # 探测本身失败（网络/CF）→ 无法判定，交给后续 authorize 去试
     if not body:
-        return False
+        return True  # 读不到正文（CF 拦截/超时）→ 不能据此断言会话失效
     # Connect 首页已登录会显示用户信息与「授权日志」等入口；未登录呈现登录表单
     if '登录' in body[:60] and '授权日志' not in body:
         return False
@@ -1021,7 +1028,7 @@ async def retry_linuxdo_oauth_via_connect(page: 'Page', provider_config,
     返回 True 表示已回到 provider_config.domain（登录完成）。
     """
     try:
-        valid = await _connect_session_valid(page)
+        valid = await _connect_session_valid(page, account_name)
     except Exception as exc:  # nosec B110
         debug_print(f'[INFO] {account_name}: connect 会话探测失败: {exc}')
         valid = False
@@ -1032,6 +1039,17 @@ async def retry_linuxdo_oauth_via_connect(page: 'Page', provider_config,
     print(f'[INFO] {account_name}: linux.do 论坛会话过期，改用 connect.linux.do 会话自动续期')
 
     # 重新取 state（state 与当前站点会话绑定，必须重取）
+    # 页面可能停在 linux.do/connect 等域，build 里用相对 fetch(/api/status) 会 404 →
+    # 先回站点域（过 CF）再取 state。
+    try:
+        if provider_config.domain not in (page.url or ''):
+            await page.goto(provider_config.domain, wait_until='domcontentloaded',
+                            timeout=min(timeout_ms, 60_000))
+            await page.wait_for_timeout(1500)
+            await pass_cloudflare_challenge(page, account_name,
+                                            min(timeout_ms, CLOUDFLARE_CHALLENGE_TIMEOUT_MS))
+    except Exception as exc:  # nosec B110
+        print(f'[WARN] {account_name}: connect 续期：回站点域取 OAuth state 失败: {str(exc)[:80]}')
     auth_url = await build_linuxdo_oauth_authorize_url(page, provider_config, account_name)
     if not auth_url:
         print(f'[WARN] {account_name}: connect 续期失败：取不到 LinuxDO OAuth state')

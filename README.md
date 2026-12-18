@@ -23,8 +23,9 @@
 - 签到判定以客观凭据为准：仅在额度增加或本轮真实登录触发 `checked_in` 时计入成功，不再把「今天登录过」直接当成今日已签，避免被历史快照误导。
 - 针对 WAF 边缘节点偶发空响应或代理链路抖动，OAuth 构造参数读取支持空包重试，用户信息查询优先直连、代理仅作兜底。
 - **会话自动续期，减少人工重登**：
-  - **LinuxDO**：登录态分两套，`linux.do` 论坛靠 `_t`，OAuth 授权服务 `connect.linux.do` 靠 `auth.session-token`（有效期约 2 个月，签到成功后仍保留）。`_t` 过期被弹回登录页时，自动改用 `connect.linux.do` 会话直连 authorize 页点「允许」完成续期；每次成功 OAuth 后还会把三域会话写回 `login-captures/*-final.json` 存档，留作下次兜底。
+  - **LinuxDO**：登录态分两套，`linux.do` 论坛靠 `_t`，OAuth 授权服务 `connect.linux.do` 靠 `auth.session-token`（有效期约 2 个月，签到成功后仍保留）。`_t` 过期被弹回登录页时，自动改用 `connect.linux.do` 会话直连 authorize 页点「允许」完成续期；每次成功 OAuth 后还会把三域会话写回 `login-captures/*-final.json` 存档，留作下次兜底。**AgentRouter 与 AnyRouter 的 LinuxDO 账号都适用**（AnyRouter 走独立登录路径，同样接了这套兜底与存档刷新）。
   - **GitHub**：`user_session` 是 14 天有效期且不随登录页滑动；实测访问 `github.com` 首页会在临近到期时重新签发。每次 GitHub 登录前先做一次 keepalive 访问并打印剩余天数，保证 14 天窗口内一定会续上。
+  - 探测 `connect.linux.do` 会话时会先过 Cloudflare 挑战：被 CF 挡成空白页按「无法判定」处理，交给 authorize 流程去试，不会误报成会话失效。
 - **429 限流与应用层失败严格区分**：`/api/oauth/state` 返回 429 时，OAuth 参数会以 15s 到 60s 的退避重试，若仍不通则直接标 `deferred` 交给补跑，**不会回退到已失效的旧快照**。旧快照在限流期间接上去必然读出 `401`，会把限流伪装成账号掉线。
 
 ### 3. Web 面板与调度
