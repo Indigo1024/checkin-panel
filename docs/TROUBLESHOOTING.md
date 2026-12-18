@@ -91,7 +91,8 @@ curl -s -o /dev/null -w '%{http_code}\n' "https://agentrouter.org/api/oauth/stat
   PY
   ```
 - 只要 `auth.session-token` 还在（约 2 个月有效），`_t` 过期也可能靠它自动续；两者都没了才需要拉 VNC 重登。
-- 文件名用 Profile 目录名（如 `agentrouter-linuxdo2`），不是面板显示名。写错成显示名（如 `agent2(linuxdo)`）会导致读不到存档。
+- 文件名用 Profile 目录名（例如 `provider-someuser2`），不是面板显示名（例如 `someuser2(linuxdo)`）。两者不一致时，写错成显示名会导致读不到存档。
+  > 目录名以 `data/browser_profiles/` 下实际展开的为准，面板显示名经 `resolve_browser_account_name`（读 `.env` 的 `CHECKIN_ACCOUNT_ALIASES`）映射后再落盘。
 
 **GitHub**
 

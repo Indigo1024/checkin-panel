@@ -1,0 +1,17 @@
+[Unit]
+Description=Xvfb virtual display :94 for headed check-in browsers (Turnstile/WAF)
+After=network.target
+Before=docker.service checkin-cron.service checkin-retry.service
+Wants=network.target
+
+[Service]
+Type=simple
+# 清掉上一次异常退出残留的锁，否则 Xvfb 会因 "Server is already active" 自杀，
+# 配合 Restart=always 会变成无限重启循环。
+ExecStartPre=-/bin/rm -f /tmp/.X94-lock /tmp/.X11-unix/X94
+ExecStart=/usr/bin/Xvfb :94 -screen 0 1920x1080x24 -nolisten tcp -ac
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

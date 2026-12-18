@@ -1,20 +1,30 @@
 #!/bin/bash
-# /opt/checkin/ops/vnc_guard.sh —— 4 个 agentrouter 账号的 VNC 登录会话看护
-# 阈值固定写死：
-#   MAX_TABS   = 12      单会话标签页上限
-#   MAX_RSS_MB = 1200    单套 chrome 内存上限
-#   MAX_HOST_MEM_PCT=85  整机内存超 85% 重启 VNC chrome（VNC 可牺牲，面板不能死）
-#   COOLDOWN   = 600s    同一会话两次重启最小间隔
+# /opt/checkin/ops/vnc-guard.sh —— 临时 VNC 浏览器的会话看护
+# 阈值可用环境变量覆盖：
+#   MAX_TABS=12          单会话标签页上限
+#   MAX_RSS_MB=1200      单套 chrome 内存上限
+#   MAX_HOST_MEM_PCT=85  整机内存超阈值时重启 VNC chrome（VNC 可牺牲，面板不能死）
+#   COOLDOWN=600         同一会话两次重启最小间隔（秒）
+# 看护对象：默认扫描 $VNC_DIR/*.env 里带 CDP_PORT 的实例；
+#           也可用 VNC_GUARD_SESSIONS="instance:port instance2:port2" 显式指定。
 set -u
-VNC_DIR=/opt/vnc-browser
-LOG=/var/log/vnc-guard.log
-MAX_TABS=12
-MAX_RSS_MB=1200
-MAX_HOST_MEM_PCT=85
-COOLDOWN=600
+VNC_DIR="${VNC_DIR:-/opt/vnc-browser}"
+LOG="${VNC_GUARD_LOG:-/var/log/vnc-guard.log}"
+MAX_TABS="${MAX_TABS:-12}"
+MAX_RSS_MB="${MAX_RSS_MB:-1200}"
+MAX_HOST_MEM_PCT="${MAX_HOST_MEM_PCT:-85}"
+COOLDOWN="${COOLDOWN:-600}"
 
-# 实例名 -> CDP 端口（4 个会话）
-SESSIONS="agentrouter:9222 agentrouter-github:9224 agentrouter-linuxdo:9223 agentrouter-linuxdo2:9225"
+sessions="${VNC_GUARD_SESSIONS:-}"
+if [ -z "$sessions" ]; then
+  for env_file in "$VNC_DIR"/*.env; do
+    [ -f "$env_file" ] || continue
+    inst=$(basename "$env_file" .env)
+    port=$(sed -n 's/^CDP_PORT=//p' "$env_file" | head -1)
+    [ -n "$port" ] && sessions="$sessions $inst:$port"
+  done
+  sessions="${sessions# }"
+fi
 
 log() { echo "[$(date '+%F %T')] $*" >> "$LOG"; }
 mem_pct() { awk '/MemTotal/{t=$2} /MemAvailable/{a=$2} END{printf "%d", (t-a)*100/t}' /proc/meminfo; }
@@ -50,7 +60,7 @@ check_session() {
   prof=$(grep '^PROFILE_DIR_HOST=' "$VNC_DIR/$inst.env" | cut -d= -f2-)
 
   if ! systemctl is-active --quiet "$unit"; then
-    # VNC 平时全停（用户要求）——不在运行不算异常，跳过
+    # 临时 VNC 平时全停——不在运行不算异常，跳过
     return
   fi
 
@@ -66,19 +76,19 @@ check_session() {
 
 if [ "$(mem_pct)" -ge "$MAX_HOST_MEM_PCT" ]; then
   log "HOST mem=$(mem_pct)% >= $MAX_HOST_MEM_PCT%"
-  for s in $SESSIONS; do
+  for s in $sessions; do
     restart_session "${s%%:*}" "host_mem"
   done
 fi
 
-for s in $SESSIONS; do
+for s in $sessions; do
   check_session "${s%%:*}" "${s##*:}"
 done
 
-# session 看护：连续失败 >= 2 天的账号写告警
-python3 /opt/checkin/ops/session_watch.py 2>/dev/null
+# session 看护：连续失败 >= N 天的账号写告警
+python3 "$(dirname "$0")/session_watch.py" 2>/dev/null
 
 # 签到服务健康自检（异常写日志）
-if ! bash /opt/checkin/ops/health.sh >> /var/log/vnc-guard.log 2>&1; then
+if ! bash "$(dirname "$0")/health.sh" >> "$LOG" 2>&1; then
   log "HEALTH ISSUE detected (见上)"
 fi

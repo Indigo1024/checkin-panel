@@ -1,13 +1,15 @@
 [Unit]
-Description=Check-in fallback (retry-only: only failed/deferred accounts)
-After=docker.service network-online.target
+Description=Check-in fallback (retry-only: only failed/deferred accounts; the panel runs the daily main pass)
+After=docker.service network-online.target xvfb-94.service
 Wants=network-online.target
+Requires=xvfb-94.service
 
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/checkin/app
 Environment=CHECKIN_CLI_ARGS=--retry-only
 Environment=CHECKIN_RETRY_ROUND_LIMIT=0
+ExecStartPre=/opt/checkin/app/deploy/checkin-display-guard.sh
 ExecStart=/bin/bash -c 'exec docker exec -e CHECKIN_RETRY_ROUND_LIMIT=${CHECKIN_RETRY_ROUND_LIMIT:-0} checkin-panel python cli.py run $CHECKIN_CLI_ARGS'
 TimeoutStartSec=5400
 StandardOutput=append:/var/log/checkin-cron.log

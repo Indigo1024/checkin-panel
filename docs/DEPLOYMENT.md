@@ -50,6 +50,16 @@ AnyRouter 的阿里云 ESA WAF 与 LinuxDO 授权页的 Cloudflare Turnstile 在
    ```
 3. 在 `.env` 中设置 `DISPLAY=:94` 与 `CHECKIN_HEADED_ACCOUNTS=account1,account2`，然后执行 `docker compose up -d`。
 
+> 有头账号依赖 Xvfb 常驻。若 Xvfb 没起来，所有有头账号会以 `no XServer` 直接启动失败。仓库里附带一份 `deploy/systemd/xvfb-94.service` 与前置守卫 `deploy/checkin-display-guard.sh`，建议一起装：
+
+```bash
+sudo cp deploy/systemd/xvfb-94.service /etc/systemd/system/
+sudo cp deploy/checkin-display-guard.sh /opt/checkin/app/deploy/
+sudo chmod +x /opt/checkin/app/deploy/checkin-display-guard.sh
+sudo systemctl daemon-reload
+sudo systemctl enable --now xvfb-94.service
+```
+
 ## 3. 配置 systemd 兜底与失败补跑
 
 容器内置 APScheduler 默认每天 `08:00` 执行一次全量主跑。为了消化偶发的网络抖动或限流延后，可在宿主机启用两套 `systemd` 定时器，在 `10:00` 兜底以及 `12:00 / 20:00` 只补跑当天仍未成功的账号：
@@ -64,6 +74,7 @@ systemctl list-timers 'checkin-*'
 要点：
 - 定时单元通过 `docker exec -e CHECKIN_RETRY_ROUND_LIMIT=0 checkin-panel python cli.py run --retry-only` 执行，与面板进程共享 `./data/.checkin-run.lock` 文件锁，不会并发冲突。
 - 当天已有 `success` 或 `already_checked_in` 记录的账号会自动跳过。
+- 两个单元在 `ExecStartPre` 调用 `checkin-display-guard.sh` 确认 Xvfb :94 就绪，因此推荐先按上一节启用 `xvfb-94.service`。
 
 再补一个会话看护定时器，定期检查签到是否连续失败并留告警（脚本在 `deploy/ops/`，模板见 `deploy/systemd/vnc-guard.*`）：
 
@@ -76,6 +87,8 @@ sudo systemctl enable --now vnc-guard.timer
 ```
 
 它每 5 分钟跑一次 `vnc_guard.sh`，其中会顺带跑 `session_watch.py`：某账号连续失败 ≥2 天就往 `/var/log/vnc-guard.log` 写一条 `SESSION-WATCH` 告警。
+
+> `vnc_guard.sh` 默认扫描 `/opt/vnc-browser/*.env` 里带 `CDP_PORT` 的实例，也可以用 `VNC_GUARD_SESSIONS="instance:port ..."` 显式指定；阈值 `MAX_TABS`、`MAX_RSS_MB`、`MAX_HOST_MEM_PCT`、`COOLDOWN` 以及 `health.sh` 的代理服务名 `CHECKIN_PROXY_UNIT` 都支持用环境变量覆盖，按本机情况调整。
 
 ## 4. 可选：后端失败告警通知
 
@@ -113,7 +126,7 @@ sudo systemctl enable --now vnc-guard.timer
 
 上一节的 `deploy/backup/backup.sh` 适合刚起步的单机场景：每天固定跑一次，restic 直接推到目标仓库。长期运行时 `browser_profiles/` 会长到几百 MB，每次全量上传对带宽和仓库增长都不划算，异地链路抖动还会让失败重试变得很难看。这一节记录一套实测可用的加固做法：**定时器只负责探测，真正生成归档要满足间隔条件；归档先在本地加密，再经中转上传，最后由异地机器校验哈希后才算成功。**
 
-它不是一个可直接复制的脚本，而是一套设计要点；实现时把每一步落到自己的脚本里即可。
+它不是一个可直接复制的脚本，而是一套设计要点；仓库里已附上按这套要点实现的 `deploy/backup/backup_snapshot.py`（一致性快照 + 清单 + 可选 restic 上传）与 `deploy/backup/storage_backup.py`（加密归档 + 中转上传 + 校验机回执），配合 `deploy/backup/checkin-backup.*` 定时器使用。是否清空中转、多久跑一次、校验机地址都由 `/etc/checkin-backup/config.json` 与环境变量决定。
 
 ### 6.1 探测与间隔判据
 

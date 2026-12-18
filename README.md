@@ -115,10 +115,10 @@ docker compose exec checkin python cli.py test agentrouter
 ├── core/                   # 配置、浏览器自动化、代理、GitHub 会话导入、后端通知
 ├── web/                    # FastAPI 面板、SQLite 数据层、APScheduler 调度、前端模板
 ├── deploy/
-│   ├── systemd/            # 宿主机定时兜底与失败补跑、会话看护单元
+│   ├── systemd/            # 宿主机定时兜底与失败补跑、Xvfb、会话看护单元
 │   ├── ops/                # 会话看护、连续失败告警与健康自检脚本
 │   ├── vnc/                # 按需启停的 noVNC + Chromium 首次登录模板
-│   └── backup/             # 基于 restic 的停机一致性备份脚本与定时器
+│   └── backup/             # 一致性快照 + 加密归档（restic / 中转校验两条路线）与定时器
 ├── tests/                  # 签到判定、状态探测与代理重试回归测试
 └── docs/                   # 生产部署、VNC 登录与排障手册
 ```
